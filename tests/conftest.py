@@ -113,6 +113,58 @@ def xlsx_multi(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
+def xlsm_file(tmp_path: Path) -> Path:
+    """启用宏工作簿的读取夹具（仅放普通文本，避免公式缓存值缺失）。"""
+    import openpyxl
+
+    path = tmp_path / "macro.xlsm"
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = "Data"
+    sheet.append(list(HEADER))
+    for row in ROWS:
+        sheet.append(list(row))
+    workbook.save(path)
+    workbook.close()
+    return path
+
+
+@pytest.fixture
+def xlsx_unsized(tmp_path: Path) -> Path:
+    """去掉 worksheet dimension 的 xlsx：openpyxl 只读模式下 max_row 为 None。"""
+    import re
+    import zipfile
+
+    import openpyxl
+
+    source = tmp_path / "unsized_source.xlsx"
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = "Data"
+    sheet.append(list(HEADER))
+    for row in ROWS:
+        sheet.append(list(row))
+    workbook.save(source)
+    workbook.close()
+
+    target = tmp_path / "unsized.xlsx"
+    with (
+        zipfile.ZipFile(source) as archive,
+        zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as rewritten,
+    ):
+        for item in archive.infolist():
+            data = archive.read(item.filename)
+            if item.filename == "xl/worksheets/sheet1.xml":
+                text = data.decode("utf-8")
+                updated = re.sub(r"<dimension[^>]*/>", "", text)
+                assert updated != text
+                data = updated.encode("utf-8")
+            rewritten.writestr(item, data)
+    source.unlink()
+    return target
+
+
+@pytest.fixture
 def out_dir(tmp_path: Path) -> Path:
     path = tmp_path / "out"
     path.mkdir()

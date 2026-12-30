@@ -12,6 +12,8 @@ from universal_table_splitter.core import readers
 from universal_table_splitter.core.readers import (
     ReadOptions,
     detect_encoding,
+    export_formats_for,
+    is_supported,
     list_sheets,
     open_table,
     sniff_delimiter,
@@ -66,7 +68,7 @@ def test_gbk_file_is_readable(gbk_csv):
 def test_fidelity_keeps_leading_zeros(basic_csv):
     frame = _read_all(basic_csv, ReadOptions(fidelity=True))
     assert frame["id"].tolist()[:3] == ["001", "002", "003"]
-    assert frame["id"].dtype == object
+    assert pd.api.types.is_string_dtype(frame["id"].dtype)
 
 
 def test_without_fidelity_leading_zeros_are_lost(basic_csv):
@@ -196,6 +198,49 @@ def test_inflate_bomb_is_rejected(tmp_path):
     with pytest.raises(AppError) as info:
         readers._check_inflate_ratio(bomb, limit=10)
     assert info.value.key == "err.suspicious_file"
+
+
+def test_list_sheets_returns_empty_for_inflate_bomb(tmp_path):
+    bomb = tmp_path / "bomb.xlsx"
+    with zipfile.ZipFile(bomb, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("xl/worksheets/sheet1.xml", b"0" * (4 * 1024 * 1024))
+    assert list_sheets(bomb) == ()
+
+
+def test_xlsm_is_supported_and_read_as_excel(xlsm_file):
+    extensions = supported_extensions()
+    assert ".xlsm" in extensions
+    assert len(extensions) == len(set(extensions))
+    for spec in readers.INPUT_FORMATS.values():
+        assert all(ext in extensions for ext in spec.extensions)
+    assert is_supported(xlsm_file)
+    assert export_formats_for(xlsm_file)[0] == "xlsx"
+    frame = _read_all(xlsm_file, ReadOptions(fidelity=True))
+    assert len(frame) == ROW_COUNT
+    assert frame["id"].tolist()[:2] == ["001", "002"]
+
+
+def test_xlsx_without_dimension_reports_unknown_rows(xlsx_unsized):
+    source = open_table(xlsx_unsized, ReadOptions(fidelity=True))
+    try:
+        assert source.total_rows is None
+        assert source.info.total_rows is None
+    finally:
+        source.close()
+    frame = _read_all(xlsx_unsized, ReadOptions(fidelity=True))
+    assert len(frame) == ROW_COUNT
+    assert list_sheets(xlsx_unsized) == ("Data",)
+
+
+@pytest.mark.parametrize("force_stream", [False, True])
+def test_late_encoding_error_is_translated(tmp_path, force_stream):
+    path = tmp_path / "late.csv"
+    prefix = b"id,note\n1," + b"a" * 70000 + b"\n2,"
+    path.write_bytes(prefix + "中文".encode("gbk") + b"\n")
+    assert detect_encoding(path) == "utf-8"
+    with pytest.raises(AppError) as info:
+        open_table(path, ReadOptions(force_stream=force_stream))
+    assert info.value.key == "err.encoding"
 
 
 def test_full_load_size_limit(monkeypatch, json_file):

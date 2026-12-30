@@ -139,7 +139,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         report = preflight(job, cancel=cancel)
-        if report.file_count > 1 and not args.quiet:
+        if report.file_count is not None and report.file_count > 1 and not args.quiet:
             print(tr("cli.files_planned", lang, count=report.file_count), file=sys.stderr)
         if report.conflicts and job.conflict_policy is ConflictPolicy.OVERWRITE and not args.quiet:
             print(

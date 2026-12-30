@@ -93,6 +93,13 @@ def test_escape_formula_cells_skips_non_object_columns():
     assert result["s"].tolist() == ["'=x", "y"]
 
 
+def test_escape_formula_cells_handles_string_dtype():
+    """pandas 3 的字符串列不再是 object，转义不能静默跳过。"""
+    frame = pd.DataFrame({"note": pd.array(["=1+1", "safe", "@cmd"], dtype="string")})
+    result = escape_formula_cells(frame)
+    assert result["note"].tolist() == ["'=1+1", "safe", "'@cmd"]
+
+
 def test_escape_formula_cells_handles_empty_frame():
     frame = pd.DataFrame({"a": []})
     assert escape_formula_cells(frame).empty

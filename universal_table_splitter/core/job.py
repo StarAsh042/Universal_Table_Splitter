@@ -91,6 +91,7 @@ class SplitResult:
     elapsed_s: float
     canceled: bool = False
     source: SourceInfo | None = None
+    created_files: tuple[Path, ...] = ()
 
 
 @dataclass
@@ -107,10 +108,16 @@ class Preflight:
 
     job: SplitJob
     total_rows: int | None
-    file_count: int
+    file_count: int | None
     conflicts: tuple[Path, ...]
     source: SourceInfo
     handle: object | None = None
+    conflicts_known: bool = True
+
+    @property
+    def total_known(self) -> bool:
+        """行数是否已知；未知时 ``file_count`` 也为 ``None``，不能当作 0 处理。"""
+        return self.total_rows is not None
 
     def close(self) -> None:
         """释放仍在手中的数据源。"""
@@ -176,6 +183,36 @@ def validate_job(job: SplitJob) -> None:
 # --------------------------------------------------------------------------- 预检
 
 
+def _scan_existing_outputs(job: SplitJob) -> tuple[Path, ...] | None:
+    """总数未知时按输出命名模式扫描既有目标；目录无法枚举时返回 None（无法判定）。"""
+    try:
+        entries = list(job.output_dir.iterdir())
+    except FileNotFoundError:
+        return ()
+    except OSError:
+        logger.warning("failed to scan output directory %s", job.output_dir, exc_info=True)
+        return None
+    prefix = f"{job.base_name}_"
+    ext = get_spec(job.export_format).ext
+    folded_prefix = prefix.casefold()
+    folded_ext = ext.casefold()
+    found: list[tuple[int, Path]] = []
+    for entry in entries:
+        name = entry.name
+        folded = name.casefold()
+        if not (folded.startswith(folded_prefix) and folded.endswith(folded_ext)):
+            continue
+        middle = name[len(prefix) : len(name) - len(ext)]
+        if not middle.isascii() or not middle.isdigit():
+            continue
+        index = int(middle)
+        if index < 1 or format_suffix(index, job.digits) != middle:
+            continue
+        found.append((index, entry))
+    found.sort(key=lambda item: item[0])
+    return tuple(path for _, path in found)
+
+
 def preflight(job: SplitJob, *, cancel=None, keep_open: bool = True) -> Preflight:
     """打开数据源统计行数，并算出输出文件数量与已存在的同名文件。
 
@@ -188,8 +225,17 @@ def preflight(job: SplitJob, *, cancel=None, keep_open: bool = True) -> Prefligh
         info: SourceInfo = source.info
         total = info.total_rows
         conflicts: tuple[Path, ...] = ()
-        file_count = 0
-        if total is not None and total > 0:
+        file_count: int | None = None
+        conflicts_known = True
+        if total is None:
+            # 总数未知时不能把 file_count 当作 0；按命名模式找出可能被覆盖的既有文件。
+            if job.conflict_policy is ConflictPolicy.OVERWRITE:
+                scanned = _scan_existing_outputs(job)
+                if scanned is None:
+                    conflicts_known = False
+                else:
+                    conflicts = scanned
+        elif total > 0:
             file_count = chunk_count(total, job.chunk_size)
             if job.conflict_policy is ConflictPolicy.OVERWRITE:
                 conflicts = tuple(
@@ -197,6 +243,8 @@ def preflight(job: SplitJob, *, cancel=None, keep_open: bool = True) -> Prefligh
                     for index in range(1, file_count + 1)
                     if (path := job.output_path(index)).exists()
                 )
+        else:
+            file_count = 0
     except BaseException:
         source.close()
         raise
@@ -210,6 +258,7 @@ def preflight(job: SplitJob, *, cancel=None, keep_open: bool = True) -> Prefligh
         conflicts=conflicts,
         source=info,
         handle=source,
+        conflicts_known=conflicts_known,
     )
 
 
@@ -232,18 +281,25 @@ def run_split(
     - 取消是**协作式**的：写入是原子的，因此不会留下半写的文件。
     """
     started = time.perf_counter()
-    validate_job(job)
-    spec = get_spec(job.export_format)
-    try:
-        job.output_dir.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        raise translate_os_error(exc, job.output_dir) from exc
-
     written: list[Path] = []
+    created: list[Path] = []
+    overwritten: list[Path] = []
     rows = 0
     index = 0
     info: SourceInfo | None = None
+
+    def attach_partial(error: AppError) -> AppError:
+        error.partial_files = tuple(created)
+        error.overwritten_files = tuple(overwritten)
+        return error
+
     try:
+        validate_job(job)
+        spec = get_spec(job.export_format)
+        try:
+            job.output_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise translate_os_error(exc, job.output_dir) from exc
         if source is None:
             source = open_table(job.input_path, job.read_options, cancel)
         info = source.info
@@ -251,14 +307,19 @@ def run_split(
         last_emit = 0.0
         for chunk in source.iter_chunks(job.chunk_size, cancel=cancel):
             if cancel is not None and cancel.is_set():
-                raise CanceledByUser(_partial(written, rows, started, info))
+                raise CanceledByUser(_partial(written, created, rows, started, info))
             index += 1
             target = resolve_conflict(job.output_path(index), job.conflict_policy)
+            existed = target.exists()
             try:
                 write_chunk(chunk, target, spec, escape_formulas=job.escape_formulas)
             except OSError as exc:
                 raise translate_os_error(exc, target) from exc
             written.append(target)
+            if existed:
+                overwritten.append(target)
+            else:
+                created.append(target)
             rows += len(chunk)
             now = time.perf_counter()
             if on_progress is not None and now - last_emit >= PROGRESS_MIN_INTERVAL_S:
@@ -267,33 +328,44 @@ def run_split(
         # 迭代器在检查到取消后会直接停止产出，因此循环退出后必须再判一次，
         # 否则"取消"会被当成"正常完成"，界面会报告成功。
         if cancel is not None and cancel.is_set():
-            raise CanceledByUser(_partial(written, rows, started, info))
+            raise CanceledByUser(_partial(written, created, rows, started, info))
         if index == 0:
             raise AppError("err.empty_table")
         if on_progress is not None:
             on_progress(ProgressEvent(index, rows, total, written[-1]))
         logger.info("split finished: %d files, %d rows", len(written), rows)
-        return SplitResult(tuple(written), rows, time.perf_counter() - started, False, info)
+        return SplitResult(
+            tuple(written), rows, time.perf_counter() - started, False, info, tuple(created)
+        )
+    except AppError as exc:
+        attach_partial(exc)
+        raise
     except MemoryError as exc:
         logger.exception("out of memory while splitting")
-        raise AppError("err.out_of_memory") from exc
+        raise attach_partial(AppError("err.out_of_memory")) from exc
     except UnicodeDecodeError as exc:
-        raise AppError("err.encoding", path=str(job.input_path)) from exc
+        raise attach_partial(AppError("err.encoding", path=str(job.input_path))) from exc
     except pd.errors.EmptyDataError as exc:
-        raise AppError("err.empty_table") from exc
+        raise attach_partial(AppError("err.empty_table")) from exc
     except pd.errors.ParserError as exc:
-        raise AppError("err.read_failed", message=str(exc)) from exc
+        raise attach_partial(AppError("err.read_failed", message=str(exc))) from exc
     except OSError as exc:
-        raise AppError("err.read_failed", message=exc.strerror or str(exc)) from exc
+        raise attach_partial(AppError("err.read_failed", message=exc.strerror or str(exc))) from exc
     finally:
         if source is not None:
             source.close()
 
 
 def _partial(
-    written: Sequence[Path], rows: int, started: float, info: SourceInfo | None
+    written: Sequence[Path],
+    created: Sequence[Path],
+    rows: int,
+    started: float,
+    info: SourceInfo | None,
 ) -> SplitResult:
-    return SplitResult(tuple(written), rows, time.perf_counter() - started, True, info)
+    return SplitResult(
+        tuple(written), rows, time.perf_counter() - started, True, info, tuple(created)
+    )
 
 
 def cleanup_files(paths: Sequence[Path]) -> int:

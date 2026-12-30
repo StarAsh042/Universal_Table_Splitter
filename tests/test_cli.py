@@ -129,6 +129,19 @@ def test_multi_sheet_requires_explicit_choice(xlsx_multi, out_dir):
     assert frame["artist"].tolist() == ["second-sheet"]
 
 
+def test_unknown_total_workbook_completes(xlsx_unsized, out_dir, capsys):
+    code = cli.main([str(xlsx_unsized), "-o", str(out_dir), "-n", "4", "--lang", "en"])
+    assert code == 0
+    assert sorted(path.name for path in out_dir.glob("*.xlsx")) == [
+        "unsized_001.xlsx",
+        "unsized_002.xlsx",
+        "unsized_003.xlsx",
+    ]
+    captured = capsys.readouterr()
+    assert "Done" in captured.out
+    assert "planned" not in captured.err.lower()
+
+
 def test_row_totals_match_source(basic_csv, out_dir):
     cli.main([str(basic_csv), "-o", str(out_dir), "-n", "2", "-q"])
     total = sum(len(pd.read_csv(path)) for path in out_dir.glob("*.csv"))
