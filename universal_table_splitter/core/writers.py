@@ -110,7 +110,9 @@ def escape_formula_cells(frame: pd.DataFrame) -> pd.DataFrame:
     result = frame.copy()
     for column in result.columns:
         series = result[column]
-        if series.dtype != object:
+        # pandas 3 的字符串 dtype（以及 StringDtype）不再是 object；
+        # 只认 object 会让公式转义在迁移后静默失效。
+        if not pd.api.types.is_string_dtype(series.dtype):
             continue
         mask = series.map(_is_formula_like)
         if not bool(mask.any()):
