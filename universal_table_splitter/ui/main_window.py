@@ -553,10 +553,14 @@ class MainWindow(QMainWindow):
         """预检完成。这里在主线程，可以安全地弹确认框。"""
         job = report.job
 
-        if report.file_count > LARGE_JOB_FILE_THRESHOLD and not self._confirm(
-            "large_job",
-            count=f"{report.file_count:,}",
-            rows=f"{(report.total_rows or 0):,}",
+        if (
+            report.file_count is not None
+            and report.file_count > LARGE_JOB_FILE_THRESHOLD
+            and not self._confirm(
+                "large_job",
+                count=f"{report.file_count:,}",
+                rows=f"{(report.total_rows or 0):,}",
+            )
         ):
             report.close()  # 不执行就必须释放文件句柄
             self._on_canceled(None)
