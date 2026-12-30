@@ -23,7 +23,7 @@ from .core.readers import export_formats_for, is_supported, supported_extensions
 from .core.writers import ConflictPolicy, export_formats
 from .errors import AppError, CanceledByUser
 from .i18n import SUPPORTED_LANGS, render_error, tr
-from .logging_setup import setup_logging
+from .logging_setup import make_console_encoding_safe, setup_logging
 from .settings import Settings
 
 
@@ -64,7 +64,7 @@ def build_parser(lang: str = "cn") -> argparse.ArgumentParser:
     parser.add_argument(
         "--clean-partial",
         action="store_true",
-        help="取消或失败时删除已生成的文件",
+        help=tr("cli.clean_partial", lang),
     )
     parser.add_argument(
         "--lang",
@@ -72,7 +72,7 @@ def build_parser(lang: str = "cn") -> argparse.ArgumentParser:
         default=Settings.load().lang,
         help=tr("cli.lang", lang),
     )
-    parser.add_argument("-q", "--quiet", action="store_true", help="只输出错误")
+    parser.add_argument("-q", "--quiet", action="store_true", help=tr("cli.quiet", lang))
     parser.add_argument("--version", action="version", version=__version__)
     return parser
 
@@ -104,14 +104,23 @@ def _build_job(args: argparse.Namespace) -> SplitJob:
     )
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    arguments = list(argv) if argv is not None else sys.argv[1:]
-    # 先探测 lang 以决定帮助文本语言
-    settings = Settings.load()
-    pre_lang = settings.lang
+def _detect_lang(arguments: Sequence[str], default: str) -> str:
+    """从原始参数中提前提取 --lang，供帮助文本与 argparse 使用。"""
+    lang = default
     for index, token in enumerate(arguments):
         if token == "--lang" and index + 1 < len(arguments):
-            pre_lang = arguments[index + 1]
+            lang = arguments[index + 1]
+        elif token.startswith("--lang="):
+            lang = token.split("=", 1)[1]
+    return lang
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    arguments = list(argv) if argv is not None else sys.argv[1:]
+    make_console_encoding_safe()
+    # 先探测 lang 以决定帮助文本语言
+    settings = Settings.load()
+    pre_lang = _detect_lang(arguments, settings.lang)
     parser = build_parser(pre_lang)
     args = parser.parse_args(arguments)
     lang = args.lang
@@ -141,6 +150,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         report = preflight(job, cancel=cancel)
         if report.file_count is not None and report.file_count > 1 and not args.quiet:
             print(tr("cli.files_planned", lang, count=report.file_count), file=sys.stderr)
+        if not report.total_known and not args.quiet:
+            print(tr("cli.unknown_total_warning", lang), file=sys.stderr)
+        if (
+            job.conflict_policy is ConflictPolicy.OVERWRITE
+            and not report.conflicts_known
+            and not args.quiet
+        ):
+            print(tr("cli.conflicts_unknown_warning", lang), file=sys.stderr)
         if report.conflicts and job.conflict_policy is ConflictPolicy.OVERWRITE and not args.quiet:
             print(
                 tr("cli.overwrite_warning", lang, count=len(report.conflicts)),
@@ -159,10 +176,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         count = len(partial.files) if partial else 0
         print(tr("cli.canceled", lang, count=count), file=sys.stderr)
         if args.clean_partial and partial:
-            cleanup_files(partial.files)
+            cleanup_files(partial.created_files)
         return 130
     except AppError as exc:
         print(render_error(exc, lang), file=sys.stderr)
+        if args.clean_partial:
+            cleanup_files(exc.partial_files)
         print(tr("cli.log_hint", lang, path=log_file), file=sys.stderr)
         return 2
     except Exception as exc:  # pragma: no cover - 兜底
