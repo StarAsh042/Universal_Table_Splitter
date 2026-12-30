@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import sys
@@ -93,10 +94,12 @@ class MainWindow(QMainWindow):
         self._settings = settings
         self._lang = settings.lang if settings.lang in SUPPORTED_LANGS else DEFAULT_LANG
         self._state = UiState.IDLE
+        self._closing = False
 
         self._cancel = threading.Event()
         self._preview_cancel = threading.Event()
         self._preview_loader: SourceLoader | None = None
+        self._retiring_loaders: set[SourceLoader] = set()
         self._preflight_worker: PreflightWorker | None = None
         self._split_worker: SplitWorker | None = None
         self._active_job: SplitJob | None = None
@@ -106,6 +109,10 @@ class MainWindow(QMainWindow):
         self._preview_timer.setSingleShot(True)
         self._preview_timer.setInterval(PREVIEW_DEBOUNCE_MS)
         self._preview_timer.timeout.connect(self._start_preview)
+
+        self._close_poll_timer = QTimer(self)
+        self._close_poll_timer.setInterval(50)
+        self._close_poll_timer.timeout.connect(self._poll_close)
 
         self._build_ui()
         self._connect_signals()
@@ -162,9 +169,7 @@ class MainWindow(QMainWindow):
 
     def _build_source_group(self) -> QGroupBox:
         self.source_group = QGroupBox()
-        filters = " ".join(f"*{ext}" for ext in supported_extensions())
-
-        self.input_picker = PathPicker(file_filter=f"Table files ({filters})")
+        self.input_picker = PathPicker(file_filter=self._file_filter_text())
         self.output_picker = PathPicker(select_dir=True)
         self.output_hint = make_label("", role="muted")
         self.notice_label = make_label("", role="warning")
@@ -180,6 +185,10 @@ class MainWindow(QMainWindow):
 
         self.source_group.setLayout(body)
         return self.source_group
+
+    def _file_filter_text(self) -> str:
+        filters = " ".join(f"*{ext}" for ext in supported_extensions())
+        return tr("dialog.file_filter", self._lang, filters=filters)
 
     def _build_preview_group(self) -> QGroupBox:
         self.preview = PreviewTable(self._lang)
@@ -299,6 +308,7 @@ class MainWindow(QMainWindow):
         self.input_picker.set_title(tr("label.input", lang))
         self.input_picker.set_button_text(tr("btn.browse", lang))
         self.input_picker.set_placeholder(tr("btn.input", lang))
+        self.input_picker.set_file_filter(self._file_filter_text())
         self.output_picker.set_title(tr("label.output", lang))
         self.output_picker.set_button_text(tr("btn.browse", lang))
         self.output_picker.set_placeholder(tr("btn.output", lang))
@@ -324,6 +334,7 @@ class MainWindow(QMainWindow):
             self.status_label.setText(tr("status.ready", lang))
 
         self._update_plan()
+        self._refresh_dependency_notice()
 
     def toggle_language(self) -> None:
         index = SUPPORTED_LANGS.index(self._lang)
@@ -362,13 +373,25 @@ class MainWindow(QMainWindow):
             fidelity=self.fidelity_check.isChecked(),
             escape_formulas=self.escape_check.isChecked(),
             last_input_dir=self._dir_of(self.input_picker.path()) or self._settings.last_input_dir,
-            last_output_dir=self.output_picker.path() or self._settings.last_output_dir,
+            last_output_dir=(
+                str(self._expand_path(self.output_picker.path()))
+                if self.output_picker.path()
+                else self._settings.last_output_dir
+            ),
             geometry=geometry,
         )
 
     @staticmethod
     def _dir_of(raw_path: str) -> str:
-        return str(Path(raw_path).parent) if raw_path else ""
+        return str(Path(raw_path).expanduser().parent) if raw_path else ""
+
+    @staticmethod
+    def _expand_path(raw_path: str) -> Path:
+        return Path(raw_path).expanduser()
+
+    def _expanded_input_path(self) -> Path | None:
+        raw = self.input_picker.path()
+        return self._expand_path(raw) if raw else None
 
     def _save_settings(self) -> None:
         self._settings = self._collect_settings()
@@ -395,7 +418,7 @@ class MainWindow(QMainWindow):
         """按输入文件类型重建导出格式列表（首项即默认值）。"""
         raw = self.input_picker.path()
         previous = self._current_export_format() or self._settings.export_format
-        formats = export_formats_for(Path(raw)) if raw else export_formats()
+        formats = export_formats_for(self._expand_path(raw)) if raw else export_formats()
 
         blocked = self.export_combo.blockSignals(True)
         try:
@@ -411,10 +434,11 @@ class MainWindow(QMainWindow):
     def _refresh_sheets(self) -> None:
         """Excel 输入时列出工作表；其它格式隐藏该下拉框。"""
         raw = self.input_picker.path()
+        expanded = self._expand_path(raw) if raw else None
         names: tuple[str, ...] = ()
-        if raw and Path(raw).suffix.lower() in {".xlsx", ".xlsm", ".xls"}:
+        if expanded is not None and expanded.suffix.lower() in {".xlsx", ".xlsm", ".xls"}:
             try:
-                names = list_sheets(Path(raw))
+                names = list_sheets(expanded)
             except Exception:  # noqa: BLE001 - 列不出工作表不该阻断主流程
                 logger.info("failed to list sheets for %s", raw, exc_info=True)
 
@@ -443,11 +467,13 @@ class MainWindow(QMainWindow):
     def _start_preview(self) -> None:
         raw = self.input_picker.path()
         if not raw:
+            self._abort_preview()
             self.preview.show_empty()
             return
 
-        path = Path(raw)
+        path = self._expand_path(raw)
         if not path.is_file() or not is_supported(path):
+            self._abort_preview()
             self.preview.show_error(render_error(AppError("err.invalid_file"), self._lang))
             return
 
@@ -463,19 +489,41 @@ class MainWindow(QMainWindow):
         self._preview_loader.start()
 
     def _abort_preview(self) -> None:
-        """中止上一次预览读取，并等它真正退出，避免两个线程同时读同一个文件。"""
-        if self._preview_loader is None:
+        """取消当前预览，不在 UI 线程等待；旧线程退出后自行清理。"""
+        loader = self._preview_loader
+        if loader is None:
             return
-        loader, self._preview_loader = self._preview_loader, None
+        self._preview_loader = None
         self._preview_cancel.set()
-        if loader.isRunning():
-            loader.wait(3000)
+        for signal in (loader.loaded, loader.failed):
+            with contextlib.suppress(RuntimeError, TypeError):
+                signal.disconnect()
+        loader.finished.connect(self._on_retiring_loader_finished)
+        self._retiring_loaders.add(loader)
+        if not loader.isRunning():
+            self._retiring_loaders.discard(loader)
+            loader.deleteLater()
+
+    def _on_retiring_loader_finished(self) -> None:
+        loader = self.sender()
+        if loader in self._retiring_loaders:
+            self._retiring_loaders.discard(loader)
+            loader.deleteLater()
 
     def _on_preview_loaded(self, payload: dict) -> None:
+        sender = self.sender()
+        if sender is not None and sender is not self._preview_loader:
+            return
+        current = self._expanded_input_path()
+        if current is None or payload.get("path") != str(current):
+            return
         self.preview.show_data(payload)
         self._update_plan()
 
     def _on_preview_failed(self, error: AppError) -> None:
+        sender = self.sender()
+        if sender is not None and sender is not self._preview_loader:
+            return
         self.preview.show_error(render_error(error, self._lang))
 
     # ================================================================== 计划
@@ -505,10 +553,10 @@ class MainWindow(QMainWindow):
         raw_input = self.input_picker.path()
         if not raw_input:
             raise AppError("err.invalid_file")
-        input_path = Path(raw_input)
+        input_path = self._expand_path(raw_input)
 
         raw_output = self.output_picker.path()
-        output_dir = Path(raw_output) if raw_output else guess_output_dir(input_path)
+        output_dir = self._expand_path(raw_output) if raw_output else guess_output_dir(input_path)
 
         return SplitJob(
             input_path=input_path,
@@ -522,7 +570,7 @@ class MainWindow(QMainWindow):
         )
 
     def start_operation(self) -> None:
-        if self._state is not UiState.IDLE:
+        if self._state is not UiState.IDLE or self._closing:
             return
 
         try:
@@ -551,7 +599,17 @@ class MainWindow(QMainWindow):
 
     def _on_preflight_ready(self, report) -> None:
         """预检完成。这里在主线程，可以安全地弹确认框。"""
+        if self._closing:
+            report.close()
+            return
         job = report.job
+
+        if not report.total_known:
+            kind = "unknown_total" if report.conflicts_known else "unknown_total_unscanned"
+            if not self._confirm(kind):
+                report.close()
+                self._on_canceled(None)
+                return
 
         if (
             report.file_count is not None
@@ -579,9 +637,12 @@ class MainWindow(QMainWindow):
 
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
-        self.status_label.setText(
-            tr("status.running", self._lang, current="0", total=f"{(report.total_rows or 0):,}")
-        )
+        if report.total_known:
+            self.status_label.setText(
+                tr("status.running", self._lang, current="0", total=f"{(report.total_rows or 0):,}")
+            )
+        else:
+            self.status_label.setText(tr("status.running_unknown", self._lang, current="0"))
         self._set_state(UiState.RUNNING)
 
         self._split_worker = SplitWorker(job, self._cancel, handle, self)
@@ -644,19 +705,23 @@ class MainWindow(QMainWindow):
         self.detail_label.clear()
         self._set_state(UiState.IDLE)
 
-        if (
-            partial is not None
-            and partial.files
-            and self._confirm("cleanup", count=len(partial.files))
-        ):
-            cleanup_files(partial.files)
+        if self._closing:
+            return
+        created = partial.created_files if partial is not None else ()
+        if created and self._confirm("cleanup", count=len(created)):
+            cleanup_files(created)
 
     def _on_error(self, error: AppError) -> None:
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.detail_label.clear()
         self._set_state(UiState.IDLE)
+        if self._closing:
+            return
         self._report_error(error)
+        created = error.partial_files
+        if created and self._confirm("cleanup", count=len(created)):
+            cleanup_files(created)
 
     def _report_error(self, error: AppError) -> None:
         message = render_error(error, self._lang)
@@ -672,7 +737,7 @@ class MainWindow(QMainWindow):
 
     def _set_state(self, state: UiState) -> None:
         self._state = state
-        busy = state is not UiState.IDLE
+        busy = state is not UiState.IDLE or self._closing
 
         self.input_picker.set_enabled(not busy)
         self.output_picker.set_enabled(not busy)
@@ -706,20 +771,24 @@ class MainWindow(QMainWindow):
 
     # ================================================================== 其它
 
+    def _refresh_dependency_notice(self) -> None:
+        missing = missing_dependencies()
+        if not missing:
+            self.notice_label.setVisible(False)
+            return
+        separator = tr("list.separator", self._lang)
+        names = separator.join(tr(dep.feature_key, self._lang) for dep in missing)
+        body = tr("info.deps_missing.body", self._lang, names=names)
+        self.notice_label.setText(" ".join(body.split("\n")))
+        self.notice_label.setVisible(True)
+
     def _check_optional_dependencies(self) -> None:
         """缺少可选依赖时在窗口内提示，而不是弹一个必须点掉的对话框。
 
         缺 xlrd 只是读不了 .xls，为这点事在启动时弹模态框打断流程不划算，
         放在界面上让用户自己决定要不要管。
         """
-        missing = missing_dependencies()
-        if not missing:
-            self.notice_label.setVisible(False)
-            return
-        names = "、".join(tr(dep.feature_key, self._lang) for dep in missing)
-        body = tr("info.deps_missing.body", self._lang, names=names)
-        self.notice_label.setText(" ".join(body.split("\n")))
-        self.notice_label.setVisible(True)
+        self._refresh_dependency_notice()
 
     def open_output_dir(self) -> None:
         """在系统文件管理器里打开输出目录。
@@ -733,7 +802,7 @@ class MainWindow(QMainWindow):
             target = self._active_job.output_dir
         else:
             raw = self.output_picker.path()
-            target = Path(raw) if raw else None
+            target = self._expand_path(raw) if raw else None
 
         if target is None or not target.exists():
             return
@@ -786,19 +855,45 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------------- 关闭
 
+    def _background_threads_running(self) -> bool:
+        if self._preview_loader is not None and self._preview_loader.isRunning():
+            return True
+        if self._preflight_worker is not None and self._preflight_worker.isRunning():
+            return True
+        if self._split_worker is not None and self._split_worker.isRunning():
+            return True
+        return any(loader.isRunning() for loader in self._retiring_loaders)
+
+    def _poll_close(self) -> None:
+        if self._background_threads_running():
+            return
+        self._close_poll_timer.stop()
+        self.close()
+
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt 命名
-        if self._state is not UiState.IDLE:
-            if not self._confirm("close"):
+        if not self._closing:
+            if self._state is not UiState.IDLE and not self._confirm("close"):
                 event.ignore()
                 return
+            self._closing = True
             self._cancel.set()
+            self._preview_timer.stop()
+            self._abort_preview()
+            if self._background_threads_running():
+                self.status_label.setText(tr("status.closing", self._lang))
+                self._set_state(UiState.CANCELLING)
+                event.ignore()
+                self._close_poll_timer.start()
+                return
+            self._save_settings()
+            event.accept()
+            return
 
-        self._preview_timer.stop()
-        self._abort_preview()
-        for worker in (self._preflight_worker, self._split_worker):
-            if worker is not None and worker.isRunning():
-                worker.wait(3000)
-
+        if self._background_threads_running():
+            event.ignore()
+            self._close_poll_timer.start()
+            return
+        self._close_poll_timer.stop()
         self._save_settings()
         event.accept()
 
