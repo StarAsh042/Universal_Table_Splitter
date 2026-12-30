@@ -523,26 +523,48 @@ INPUT_FORMATS: Mapping[str, InputFormat] = MappingProxyType(
 )
 
 
+def _format_for(path: Path) -> InputFormat | None:
+    """按扩展名查输入格式；``InputFormat.extensions`` 是支持集的唯一事实源。"""
+    suffix = path.suffix.lower()
+    for spec in INPUT_FORMATS.values():
+        if suffix in spec.extensions:
+            return spec
+    return None
+
+
 def supported_extensions() -> tuple[str, ...]:
-    return tuple(INPUT_FORMATS)
+    return tuple(ext for spec in INPUT_FORMATS.values() for ext in spec.extensions)
 
 
 def is_supported(path: Path) -> bool:
-    return path.suffix.lower() in INPUT_FORMATS
+    return _format_for(path) is not None
 
 
 def export_formats_for(path: Path) -> tuple[str, ...]:
     """该输入文件可选的导出格式（首项即默认值）；未知扩展名时返回全部格式。"""
-    spec = INPUT_FORMATS.get(path.suffix.lower())
+    spec = _format_for(path)
     return spec.export_formats if spec else export_formats()
 
 
 def open_table(path: Path, options: ReadOptions, cancel=None) -> object:
     """按扩展名打开数据源；不支持的类型抛出 ``FileFormatError``。"""
-    spec = INPUT_FORMATS.get(path.suffix.lower())
+    spec = _format_for(path)
     if spec is None:
         raise FileFormatError("err.invalid_file")
-    return spec.opener(path, options, cancel)
+    try:
+        return spec.opener(path, options, cancel)
+    except AppError:
+        raise
+    except UnicodeError as exc:
+        raise AppError("err.encoding", path=str(path)) from exc
+    except pd.errors.EmptyDataError as exc:
+        raise AppError("err.empty_table") from exc
+    except pd.errors.ParserError as exc:
+        raise AppError("err.read_failed", message=str(exc)) from exc
+    except csv.Error as exc:
+        raise AppError("err.read_failed", message=str(exc)) from exc
+    except OSError as exc:
+        raise AppError("err.read_failed", message=exc.strerror or str(exc)) from exc
 
 
 def list_sheets(path: Path) -> tuple[str, ...]:
@@ -554,6 +576,11 @@ def list_sheets(path: Path) -> tuple[str, ...]:
         return ()
     if container == "zip":
         if not is_available("openpyxl"):
+            return ()
+        try:
+            _check_inflate_ratio(path)
+        except AppError:
+            logger.debug("probe sheets rejected suspicious archive", exc_info=True)
             return ()
         import openpyxl
 
