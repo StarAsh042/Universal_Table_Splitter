@@ -61,7 +61,7 @@ def test_both_languages_define_the_same_keys():
 def test_every_template_is_formattable(lang):
     for key, template in i18n.LANGUAGES[lang].items():
         fields = set(re.findall(r"\{(\w+)\}", template))
-        rendered = template.format(**{name: "x" for name in fields})
+        rendered = template.format(**dict.fromkeys(fields, "x"))
         assert "{" not in rendered and "}" not in rendered, key
 
 
