@@ -17,6 +17,8 @@ from ..config import (
 )
 from ..errors import ValidationError
 
+_BYTES_PER_UNIT = 1024
+
 
 def parse_chunk_size(text: str) -> int:
     """把用户输入解析成"每份行数"，非法输入抛出携带 i18n key 的异常。"""
@@ -54,16 +56,16 @@ def parse_num_format(text: str) -> int:
 def format_suffix(index: int, digits: int) -> str:
     """生成分块编号：``index`` 从 1 开始，超出位数时自然增宽（999 -> 1000）。"""
     if index < 1:
-        raise ValueError("index must be >= 1")
+        raise ValueError("index must be >= 1")  # noqa: TRY003
     if digits < 1:
-        raise ValueError("digits must be >= 1")
+        raise ValueError("digits must be >= 1")  # noqa: TRY003
     return str(index).zfill(digits)
 
 
 def chunk_count(total: int, chunk_size: int) -> int:
     """按行数与每份行数计算输出文件数量。"""
     if chunk_size < 1:
-        raise ValueError("chunk_size must be >= 1")
+        raise ValueError("chunk_size must be >= 1")  # noqa: TRY003
     if total <= 0:
         return 0
     return -(-total // chunk_size)
@@ -72,7 +74,7 @@ def chunk_count(total: int, chunk_size: int) -> int:
 def chunk_bounds(total: int, chunk_size: int) -> Iterator[tuple[int, int]]:
     """依次产出 ``(start, stop)`` 左闭右开区间，末块不越界。"""
     if chunk_size < 1:
-        raise ValueError("chunk_size must be >= 1")
+        raise ValueError("chunk_size must be >= 1")  # noqa: TRY003
     for start in range(0, max(total, 0), chunk_size):
         yield start, min(start + chunk_size, total)
 
@@ -98,9 +100,9 @@ def human_size(num_bytes: float) -> str:
     units = ("B", "KB", "MB", "GB", "TB")
     value = float(num_bytes)
     for unit in units:
-        if value < 1024 or unit == units[-1]:
+        if value < _BYTES_PER_UNIT or unit == units[-1]:
             return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
-        value /= 1024
+        value /= _BYTES_PER_UNIT
     return f"{value:.1f} TB"
 
 

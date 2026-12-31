@@ -436,7 +436,7 @@ class MainWindow(QMainWindow):
         if expanded is not None and expanded.suffix.lower() in {".xlsx", ".xlsm", ".xls"}:
             try:
                 names = list_sheets(expanded)
-            except Exception:  # noqa: BLE001 - 列不出工作表不该阻断主流程
+            except Exception:  # 列不出工作表不该阻断主流程
                 logger.info("failed to list sheets for %s", safe_log_path(raw), exc_info=True)
 
         blocked = self.sheet_combo.blockSignals(True)
@@ -831,11 +831,11 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------------- 拖放
 
-    def dragEnterEvent(self, event) -> None:  # noqa: N802 - Qt 命名
+    def dragEnterEvent(self, event) -> None:  # Qt 命名
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
 
-    def dropEvent(self, event) -> None:  # noqa: N802 - Qt 命名
+    def dropEvent(self, event) -> None:  # Qt 命名
         if self._state is not UiState.IDLE:
             return
         for url in event.mimeData().urls():
@@ -865,7 +865,7 @@ class MainWindow(QMainWindow):
         self._close_poll_timer.stop()
         self.close()
 
-    def closeEvent(self, event) -> None:  # noqa: N802 - Qt 命名
+    def closeEvent(self, event) -> None:  # Qt 命名
         if not self._closing:
             if self._state is not UiState.IDLE and not self._confirm("close"):
                 event.ignore()
@@ -900,10 +900,10 @@ def _python_version() -> str:
 def _pandas_version() -> str:
     try:
         import pandas
-
-        return pandas.__version__
     except Exception:  # pragma: no cover - pandas 是硬依赖，正常不会失败
         return "?"
+    else:
+        return pandas.__version__
 
 
 __all__ = ["MainWindow", "UiState"]

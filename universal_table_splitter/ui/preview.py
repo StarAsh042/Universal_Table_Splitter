@@ -66,14 +66,14 @@ class SourceLoader(QThread):
         self._path = path
         self._cancel = cancel
 
-    def run(self) -> None:  # noqa: D102 - QThread 入口
+    def run(self) -> None:  # QThread 入口
         try:
             payload = self._load()
         except CanceledByUser:
             self.canceled.emit()
         except AppError as exc:
             self.failed.emit(exc)
-        except BaseException as exc:  # noqa: BLE001 - 线程里必须兜住一切
+        except BaseException as exc:  # 线程里必须兜住一切
             logger.exception("preview failed for %s", safe_log_path(self._path))
             self.failed.emit(AppError("err.read_failed", message=str(exc)))
         else:

@@ -77,7 +77,7 @@ def _run_spec(
     runner.write_text(_RUNNER.format(spec=str(SPEC_PATH), prelude=prelude), encoding="utf-8")
     env = {**os.environ, "PYTHONIOENCODING": io_encoding}
     env.update(env_overrides or {})
-    return subprocess.run(
+    return subprocess.run(  # noqa: S603 - 固定解释器运行测试替身
         [sys.executable, str(runner)],
         capture_output=True,
         text=True,
@@ -161,7 +161,7 @@ def _analysis_kwargs() -> dict:
                 except ValueError:
                     continue
             return resolved
-    raise AssertionError("spec 里找不到 Analysis(...) 调用")
+    raise AssertionError("spec 里找不到 Analysis(...) 调用")  # noqa: TRY003
 
 
 def _collected_packages() -> list[str]:
@@ -176,7 +176,7 @@ def _collected_packages() -> list[str]:
             continue  # 不是字面量列表（例如 sys.stdout / sys.stderr 那种属性访问）
         if "openpyxl" in names:
             return names
-    raise AssertionError("spec 里找不到 collect_all 的目标包列表")
+    raise AssertionError("spec 里找不到 collect_all 的目标包列表")  # noqa: TRY003
 
 
 def _exe_kwargs() -> dict:
@@ -193,7 +193,7 @@ def _exe_kwargs() -> dict:
                 except ValueError:
                     continue
             return resolved
-    raise AssertionError("spec 里找不到 EXE(...) 调用")
+    raise AssertionError("spec 里找不到 EXE(...) 调用")  # noqa: TRY003
 
 
 def test_spec_disables_upx():

@@ -56,14 +56,14 @@ class PreflightWorker(QThread):
         self._job = job
         self._cancel = cancel
 
-    def run(self) -> None:  # noqa: D102 - QThread 入口
+    def run(self) -> None:  # QThread 入口
         try:
             report = preflight(self._job, cancel=self._cancel)
         except CanceledByUser:
             self.canceled.emit(None)
         except AppError as exc:
             self.failed.emit(exc)
-        except BaseException as exc:  # noqa: BLE001 - 线程里必须兜住一切
+        except BaseException as exc:  # 线程里必须兜住一切
             self.failed.emit(as_app_error(exc))
         else:
             self.ready.emit(report)
@@ -97,7 +97,7 @@ class SplitWorker(QThread):
         self._cancel = cancel
         self._source = source
 
-    def run(self) -> None:  # noqa: D102 - QThread 入口
+    def run(self) -> None:  # QThread 入口
         try:
             result = run_split(
                 self._job,
@@ -109,7 +109,7 @@ class SplitWorker(QThread):
             self.canceled.emit(exc.partial)
         except AppError as exc:
             self.failed.emit(exc)
-        except BaseException as exc:  # noqa: BLE001 - 线程里必须兜住一切
+        except BaseException as exc:  # 线程里必须兜住一切
             self.failed.emit(as_app_error(exc))
         else:
             self.succeeded.emit(result)
