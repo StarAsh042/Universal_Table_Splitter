@@ -27,6 +27,7 @@ from ..config import (
     PROGRESS_MIN_INTERVAL_S,
 )
 from ..errors import AppError, CanceledByUser, FileFormatError, OutputError, ValidationError
+from ..logging_setup import safe_log_path
 from .plan import build_output_name, chunk_count, format_suffix
 from .readers import ReadOptions, SourceInfo, is_supported, open_table
 from .writers import (
@@ -191,7 +192,9 @@ def _scan_existing_outputs(job: SplitJob) -> tuple[Path, ...] | None:
     except FileNotFoundError:
         return ()
     except OSError:
-        logger.warning("failed to scan output directory %s", job.output_dir, exc_info=True)
+        logger.warning(
+            "failed to scan output directory %s", safe_log_path(job.output_dir), exc_info=True
+        )
         return None
     prefix = f"{job.base_name}_"
     ext = get_spec(job.export_format).ext
@@ -380,7 +383,7 @@ def cleanup_files(paths: Sequence[Path]) -> int:
         try:
             path.unlink()
             removed += 1
-            logger.info("removed partial output %s", path)
+            logger.info("removed partial output %s", safe_log_path(path))
         except OSError:
-            logger.warning("failed to remove %s", path, exc_info=True)
+            logger.warning("failed to remove %s", safe_log_path(path), exc_info=True)
     return removed

@@ -64,6 +64,7 @@ from ..core.readers import (
 from ..core.writers import ConflictPolicy, export_formats
 from ..errors import AppError
 from ..i18n import SUPPORTED_LANGS, render_error, tr
+from ..logging_setup import safe_log_path
 from ..settings import Settings, parse_geometry
 from .preview import PreviewTable, SourceLoader
 from .widgets import PathPicker, make_label, make_separator
@@ -436,7 +437,7 @@ class MainWindow(QMainWindow):
             try:
                 names = list_sheets(expanded)
             except Exception:  # noqa: BLE001 - 列不出工作表不该阻断主流程
-                logger.info("failed to list sheets for %s", raw, exc_info=True)
+                logger.info("failed to list sheets for %s", safe_log_path(raw), exc_info=True)
 
         blocked = self.sheet_combo.blockSignals(True)
         try:
