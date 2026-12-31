@@ -11,12 +11,11 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
-from typing import Callable
 from uuid import uuid4
 
 import pandas as pd
@@ -32,7 +31,7 @@ _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 _MAX_CONFLICT_ATTEMPTS = 1_000
 
 
-class ConflictPolicy(str, Enum):
+class ConflictPolicy(str, Enum):  # noqa: UP042 - 保持 str, Enum 的既有字符串化行为
     """同名输出文件的处理策略。"""
 
     OVERWRITE = "overwrite"

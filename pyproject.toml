@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "universal-table-splitter"
 description = "跨平台 GUI 表格分割工具：按行数把大表切成多个文件，支持 CSV / Excel / JSON / TSV"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.12"
 license = { file = "LICENSE" }
 authors = [{ name = "StarAsh042", email = "StarAsh042@users.noreply.github.com" }]
 keywords = ["csv", "excel", "json", "tsv", "split", "gui", "tkinter", "pandas"]
@@ -20,10 +20,8 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Office/Business",
     "Topic :: Utilities",
 ]
@@ -83,7 +81,7 @@ filterwarnings = [
 # ---------------------------------------------------------------------- 静态检查
 [tool.ruff]
 line-length = 100
-target-version = "py39"
+target-version = "py312"
 exclude = [".git", ".codebuddy", "build", "dist"]
 
 [tool.ruff.lint]
