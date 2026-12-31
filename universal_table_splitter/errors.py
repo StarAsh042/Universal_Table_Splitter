@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -19,6 +20,8 @@ class AppError(Exception):
     """携带 i18n key 的业务异常。"""
 
     default_key = "err.unexpected"
+    partial_files: tuple[Path, ...] = ()
+    overwritten_files: tuple[Path, ...] = ()
 
     def __init__(self, key: str | None = None, **ctx: Any) -> None:
         self.key = key or self.default_key

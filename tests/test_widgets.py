@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QFileDialog
 
+from universal_table_splitter.i18n import tr
 from universal_table_splitter.ui.widgets import PathPicker, make_label, make_separator
 
 
@@ -105,6 +106,23 @@ def test_browse_cancel_keeps_previous_value(picker, monkeypatch):
     picker.browse()
 
     assert picker.path() == "keep.csv"
+
+
+def test_default_browse_text_is_localized(picker):
+    assert picker.browse_button.text() == tr("btn.browse")
+
+
+def test_set_file_filter_is_used_by_browse(picker, monkeypatch):
+    seen: list[str] = []
+
+    def fake_dialog(parent, title, directory, file_filter):
+        seen.append(file_filter)
+        return ("C:/data/a.csv", "")
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(fake_dialog))
+    picker.set_file_filter("Table files (*.csv)")
+    picker.browse()
+    assert seen == ["Table files (*.csv)"]
 
 
 def test_directory_mode_uses_directory_dialog(picker, monkeypatch):

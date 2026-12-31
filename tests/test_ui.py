@@ -10,18 +10,51 @@ Qt 这边驱动测试简单得多：信号是同步派发的，模态框用 ``QM
 
 from __future__ import annotations
 
+import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from PySide6.QtCore import QThread, Signal
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QMessageBox
 
 from universal_table_splitter import __version__
+from universal_table_splitter.core.deps import Dependency
+from universal_table_splitter.core.readers import supported_extensions
+from universal_table_splitter.errors import AppError
+from universal_table_splitter.i18n import tr
 from universal_table_splitter.settings import Settings
 from universal_table_splitter.ui.main_window import MainWindow, UiState
 
 from .conftest import ROW_COUNT
+
+
+class _BlockingWorker(QThread):
+    def __init__(self):
+        super().__init__()
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def run(self):
+        self.started.set()
+        self.release.wait(5)
+
+
+class _BlockingLoader(QThread):
+    loaded = Signal(object)
+    failed = Signal(object)
+    canceled = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def run(self):
+        self.started.set()
+        self.release.wait(5)
 
 
 @pytest.fixture(autouse=True)
@@ -48,10 +81,13 @@ def window(qapp):
     yield win
     # 收尾：确保没有线程还在跑，否则 Qt 会报 "QThread destroyed while running"
     win._preview_timer.stop()
+    win._close_poll_timer.stop()
+    win._closing = True
     win._abort_preview()
     for worker in (win._preflight_worker, win._split_worker):
         if worker is not None and worker.isRunning():
             worker.wait(5000)
+    wait_until(qapp, lambda: not win._background_threads_running(), timeout=5)
     win.deleteLater()
     qapp.processEvents()
 
@@ -398,3 +434,199 @@ def test_broken_geometry_is_ignored(window, qapp):
     window._settings = Settings(geometry="not-a-geometry")
     window._restore_settings()  # 不应该抛异常
     assert window.width() > 0
+
+
+# --------------------------------------------------------------------- PR-2 行为
+
+
+def test_gui_unknown_total_asks_confirmation(window, xlsx_unsized, out_dir, qapp, monkeypatch):
+    assert load_input(qapp, window, xlsx_unsized)
+    asked: list[str] = []
+    monkeypatch.setattr(window, "_confirm", lambda kind, **kw: asked.append(kind) or False)
+    window.output_picker.set_path(str(out_dir))
+    window.size_edit.setText("4")
+    window.start_operation()
+    assert wait_until(qapp, lambda: window._state is UiState.IDLE, timeout=60)
+    assert asked == ["unknown_total"]
+    assert not list(out_dir.glob("*.xlsx"))
+
+
+def test_gui_unknown_total_unscanned_uses_confirm(window, monkeypatch):
+    class Report:
+        job = None
+        total_rows = None
+        file_count = None
+        conflicts = ()
+        conflicts_known = False
+
+        def __init__(self):
+            self.closed = False
+
+        @property
+        def total_known(self):
+            return False
+
+        def close(self):
+            self.closed = True
+
+    report = Report()
+    asked: list[str] = []
+    monkeypatch.setattr(window, "_confirm", lambda kind, **kw: asked.append(kind) or False)
+    window._on_preflight_ready(report)
+    assert asked == ["unknown_total_unscanned"]
+    assert report.closed
+
+
+def test_gui_cancel_cleanup_only_deletes_created_files(window, tmp_path, monkeypatch):
+    created = tmp_path / "created.csv"
+    overwritten = tmp_path / "overwritten.csv"
+    created.write_text("new", encoding="utf-8")
+    overwritten.write_text("old", encoding="utf-8")
+    partial = SimpleNamespace(created_files=(created,), overwritten_files=(overwritten,))
+    asked: list[tuple[str, dict]] = []
+    monkeypatch.setattr(window, "_confirm", lambda kind, **kw: asked.append((kind, kw)) or True)
+
+    window._on_canceled(partial)
+
+    assert [kind for kind, _ in asked] == ["cleanup"]
+    assert asked[0][1]["count"] == 1
+    assert not created.exists()
+    assert overwritten.exists()
+
+
+def test_gui_error_cleanup_prompts_and_only_deletes_created_files(
+    window, tmp_path, monkeypatch, no_modal
+):
+    created = tmp_path / "created.csv"
+    overwritten = tmp_path / "overwritten.csv"
+    created.write_text("new", encoding="utf-8")
+    overwritten.write_text("old", encoding="utf-8")
+    error = AppError("err.unexpected")
+    error.partial_files = (created,)
+    error.overwritten_files = (overwritten,)
+    asked: list[str] = []
+    monkeypatch.setattr(window, "_confirm", lambda kind, **kw: asked.append(kind) or True)
+
+    window._on_error(error)
+
+    assert asked == ["cleanup"]
+    assert no_modal
+    assert not created.exists()
+    assert overwritten.exists()
+
+
+def test_gui_closing_skips_cleanup_and_error_prompts(window, tmp_path, monkeypatch, no_modal):
+    created = tmp_path / "partial.csv"
+    created.write_text("partial", encoding="utf-8")
+    asked: list[str] = []
+    monkeypatch.setattr(window, "_confirm", lambda kind, **kw: asked.append(kind) or True)
+    window._closing = True
+
+    window._on_canceled(SimpleNamespace(created_files=(created,)))
+    error = AppError("err.unexpected")
+    error.partial_files = (created,)
+    window._on_error(error)
+
+    assert asked == []
+    assert not no_modal
+    assert created.exists()
+    window._closing = False
+
+
+def test_gui_expands_user_home_paths(window, tmp_path, qapp, monkeypatch):
+    source = tmp_path / "home.csv"
+    source.write_text("id,artist\n1,a\n2,b\n", encoding="utf-8")
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+
+    assert load_input(qapp, window, Path("~/home.csv"))
+    assert window.preview.payload is not None
+    assert window.preview.payload["path"] == str(source)
+
+    window.output_picker.set_path("~/out")
+    window._save_settings()
+    saved = Settings.load()
+    assert saved.last_input_dir == str(tmp_path)
+    assert saved.last_output_dir == str(tmp_path / "out")
+
+    assert run_split(qapp, window, Path("~/out"), chunk_size=1)
+    assert (tmp_path / "out" / "home_001.csv").exists()
+
+
+def test_gui_retranslates_picker_filter_button_and_notice(window, monkeypatch):
+    filters = " ".join(f"*{ext}" for ext in supported_extensions())
+    assert window._lang == "cn"
+    assert window.input_picker.browse_button.text() == tr("btn.browse", "cn")
+    assert window.input_picker._file_filter == tr("dialog.file_filter", "cn", filters=filters)
+
+    dep = Dependency("xlrd", "xlrd", "dep.xlrd")
+    monkeypatch.setattr(
+        "universal_table_splitter.ui.main_window.missing_dependencies", lambda: (dep,)
+    )
+    window._refresh_dependency_notice()
+    assert tr("dep.xlrd", "cn") in window.notice_label.text()
+
+    window.toggle_language()
+
+    assert window._lang == "en"
+    assert window.input_picker.browse_button.text() == tr("btn.browse", "en")
+    assert window.input_picker._file_filter == tr("dialog.file_filter", "en", filters=filters)
+    assert tr("dep.xlrd", "en") in window.notice_label.text()
+    assert "、" not in window.notice_label.text()
+
+
+def test_gui_stale_preview_payload_is_ignored(window, basic_csv, tmp_path, qapp):
+    assert load_input(qapp, window, basic_csv)
+    payload = window.preview.payload
+    assert payload is not None
+
+    window._on_preview_loaded({"path": str(tmp_path / "other.csv")})
+
+    assert window.preview.payload is payload
+
+
+def test_gui_abort_preview_does_not_wait(window, qapp):
+    loader = _BlockingLoader()
+    loader.loaded.connect(window._on_preview_loaded)
+    loader.failed.connect(window._on_preview_failed)
+    window._preview_loader = loader
+    loader.start()
+    assert loader.started.wait(2)
+
+    begin = time.monotonic()
+    window._abort_preview()
+
+    assert time.monotonic() - begin < 0.5
+    assert window._preview_loader is None
+    assert loader in window._retiring_loaders
+    assert window._preview_cancel.is_set()
+    loader.release.set()
+    assert wait_until(qapp, lambda: loader not in window._retiring_loaders, timeout=5)
+
+
+def test_gui_close_waits_for_worker_without_blocking(window, qapp, monkeypatch):
+    asked: list[str] = []
+    monkeypatch.setattr(window, "_confirm", lambda kind, **kw: asked.append(kind) or True)
+    worker = _BlockingWorker()
+    window._preflight_worker = worker
+    window._set_state(UiState.RUNNING)
+    worker.start()
+    assert worker.started.wait(2)
+
+    begin = time.monotonic()
+    event = QCloseEvent()
+    window.closeEvent(event)
+
+    assert time.monotonic() - begin < 0.5
+    assert asked == ["close"]
+    assert window._closing
+    assert window._cancel.is_set()
+    assert window._state is UiState.CANCELLING
+    assert window.status_label.text() == tr("status.closing", window._lang)
+    assert not event.isAccepted()
+
+    worker.release.set()
+    assert wait_until(qapp, lambda: not worker.isRunning(), timeout=5)
+    window._close_poll_timer.stop()
+    accepted = QCloseEvent()
+    window.closeEvent(accepted)
+    assert accepted.isAccepted()
