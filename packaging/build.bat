@@ -28,7 +28,8 @@ rem    -i, --icon ^<文件.ico^>     图标文件，必须是 ico 格式；默认用 assets\app.
 rem    -n, --name ^<名称^>         生成的 exe 名称，默认 表格分割器
 rem        --work-dir ^<目录^>     临时构建目录，默认 packaging\output\build
 rem        --no-clean             复用上次构建缓存，重打包更快但可能残留旧文件
-rem        --no-install           缺少 PyInstaller 或运行时依赖时直接报错，不做交互式安装
+rem        --no-install           缺少 PyInstaller 或运行时依赖时直接报错，不联网安装（默认即如此）
+rem        --install-deps         缺少依赖或 PyInstaller 时按锁定版本自动 pip 安装（默认只提示）
 rem        --open                 打包成功后自动打开输出目录
 rem        --dry-run              只显示解析结果与将要执行的命令，不真正打包
 rem    -h, --help                 显示本帮助
@@ -38,12 +39,13 @@ rem    1. 脚本可放在任意位置，从自身目录向上查找项目根目录（依据 pyproject.toml
 rem       与 universal_table_splitter\__main__.py 同时存在），无需写死绝对路径；
 rem    2. 所有相对路径都基于项目根目录解析，因此双击运行时不会把产物丢到
 rem       C:\Windows\System32 之类的地方；
-rem    3. 自动检测 Python 版本、运行时依赖与 PyInstaller，缺失时询问是否安装；
+rem    3. 自动检测 Python 版本、运行时依赖与 PyInstaller；默认只校验并提示带版本约束的
+rem       安装命令，不自动联网；需要自动安装时传 --install-deps 或设 UTS_AUTO_INSTALL=1；
 rem    4. 完整构建输出同时打印到控制台并写入 ^<输出目录^>\build.log，便于排查；
 rem    5. 最终会校验产物是否真的生成，并打印大小，不会"看起来成功其实没产物"。
 rem
-rem  注意：首次打包约需 2-5 分钟；因为打包了 pandas 与 openpyxl，体积通常 60-150 MB。
-rem        本文件必须保存为 UTF-8 无 BOM + CRLF 换行。
+rem  注意：首次打包约需 2-5 分钟；当前版本实测单文件 exe 约 70.3 MiB（73,678,259 字节），
+rem        随依赖版本会有浮动。本文件必须保存为 GBK(cp936) 无 BOM + CRLF 换行。
 rem ============================================================================
 
 rem 控制台代码页不是 936 时中文会显示成乱码（构建本身不受影响），这里用纯英文提示
@@ -61,7 +63,8 @@ set "WORK_ARG="
 set "ICON_ARG="
 set "APP_NAME="
 set "DO_CLEAN=1"
-set "ALLOW_INSTALL=1"
+rem 默认不自动联网安装；--install-deps 或 UTS_AUTO_INSTALL=1 才允许（UTS_NO_AUTO_INSTALL=1 优先）
+set "ALLOW_INSTALL="
 set "OPEN_AFTER="
 set "DRY_RUN="
 set "LOG="
@@ -89,6 +92,7 @@ if /i "%~1"=="--name" goto :opt_name
 if /i "%~1"=="--work-dir" goto :opt_work
 if /i "%~1"=="--no-clean" ( set "DO_CLEAN=" & shift & goto :parse_args )
 if /i "%~1"=="--no-install" ( set "ALLOW_INSTALL=" & set "UTS_NO_AUTO_INSTALL=1" & shift & goto :parse_args )
+if /i "%~1"=="--install-deps" ( set "ALLOW_INSTALL=1" & shift & goto :parse_args )
 if /i "%~1"=="--open" ( set "OPEN_AFTER=1" & shift & goto :parse_args )
 if /i "%~1"=="--dry-run" ( set "DRY_RUN=1" & shift & goto :parse_args )
 goto :err_bad_option
@@ -138,6 +142,7 @@ set "PYEXE="
 set "PYVER="
 
 if exist "%ROOT%\.venv\Scripts\python.exe" set "PYEXE=%ROOT%\.venv\Scripts\python.exe"
+if not defined PYEXE if defined VIRTUAL_ENV if exist "%VIRTUAL_ENV%\Scripts\python.exe" set "PYEXE=%VIRTUAL_ENV%\Scripts\python.exe"
 if not defined PYEXE (
     where py >nul 2>nul
     if not errorlevel 1 (
@@ -151,7 +156,7 @@ if not defined PYEXE (
 )
 if not defined PYEXE goto :err_no_python
 
-"%PYEXE%" %PYVER% -c "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)" >nul 2>nul
+"%PYEXE%" %PYVER% -c "import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)" >nul 2>nul
 if errorlevel 1 goto :err_python_version
 
 rem ============================================================================
@@ -198,25 +203,31 @@ if defined ICON_ARG (
 )
 if defined ICON (call :log "图标文件：%ICON%") else (call :log "图标文件：未指定，使用 PyInstaller 默认图标")
 
-rem 运行时依赖自检：缺什么就问你要不要从网络装（--no-install 时只报错不装）
+if defined DRY_RUN goto :skip_build_checks
+
+rem 运行时依赖自检：默认只校验并提示带版本约束的安装命令，不自动联网；
+rem --no-install / UTS_NO_AUTO_INSTALL=1 优先于 --install-deps / UTS_AUTO_INSTALL=1
 rem 清单来自 universal_table_splitter\core\deps.py，与应用内提示同源
-"%PYEXE%" %PYVER% "%ROOT%\packaging\ensure_deps.py"
+set "ENSURE_ARGS="
+if defined ALLOW_INSTALL set "ENSURE_ARGS=--install"
+"%PYEXE%" %PYVER% "%ROOT%\packaging\ensure_deps.py" %ENSURE_ARGS%
 if errorlevel 1 goto :err_missing_deps
 
 rem ============================================================================
 rem  第六步：确认 PyInstaller 可用
+rem  默认不联网；只有 --install-deps 或 UTS_AUTO_INSTALL=1 且未设 UTS_NO_AUTO_INSTALL 时才安装
 rem ============================================================================
 "%PYEXE%" %PYVER% -m PyInstaller --version >nul 2>nul
 if not errorlevel 1 goto :pyinstaller_ready
 
-if not defined ALLOW_INSTALL goto :err_no_pyinstaller
-echo.
-echo 未检测到 PyInstaller，是否现在安装？大约需要下载 5 MB 左右。
-set "ANS="
-set /p "ANS=按回车安装，输入 n 跳过并退出："
-if /i "%ANS%"=="n" goto :err_no_pyinstaller
-call :log "正在安装 PyInstaller ..."
-"%PYEXE%" %PYVER% -m pip install --upgrade pyinstaller
+set "CAN_INSTALL="
+if defined ALLOW_INSTALL set "CAN_INSTALL=1"
+if /i "%UTS_AUTO_INSTALL%"=="1" set "CAN_INSTALL=1"
+if defined UTS_NO_AUTO_INSTALL set "CAN_INSTALL="
+if not defined CAN_INSTALL goto :err_no_pyinstaller
+
+call :log "未检测到 PyInstaller，按固定版本 pyinstaller==6.22.3 安装 ..."
+"%PYEXE%" %PYVER% -m pip install "pyinstaller==6.22.3"
 if errorlevel 1 goto :err_install_failed
 "%PYEXE%" %PYVER% -m PyInstaller --version >nul 2>nul
 if errorlevel 1 goto :err_no_pyinstaller
@@ -229,6 +240,8 @@ set "PI_VER_FILE=%TEMP%\uts_pi_version.txt"
 if exist "%PI_VER_FILE%" set /p PI_VERSION=<"%PI_VER_FILE%"
 del "%PI_VER_FILE%" >nul 2>nul
 call :log "PyInstaller 版本：%PI_VERSION%"
+
+:skip_build_checks
 
 rem ============================================================================
 rem  第七步：执行打包
@@ -336,12 +349,16 @@ goto :find_root_loop
 :log
 rem 日志位置确定前只打印到控制台，确定后同时写文件
 echo %~1
-if defined LOG >>"%LOG%" echo [%DATE% %TIME%] %~1
+if defined LOG if exist "%OUT%" >>"%LOG%" echo [%DATE% %TIME%] %~1
 goto :eof
 
 :tail_log
 rem 出错时打印日志末尾，方便双击运行的用户直接看到原因
 if not defined LOG (
+    echo 提示：日志文件尚未创建
+    goto :eof
+)
+if not exist "%LOG%" (
     echo 提示：日志文件尚未创建
     goto :eof
 )
@@ -372,12 +389,13 @@ echo   -i, --icon ^<文件.ico^>     图标文件，默认 assets\app.ico
 echo   -n, --name ^<名称^>         生成的 exe 名称，默认 表格分割器
 echo       --work-dir ^<目录^>     临时构建目录，默认 packaging\output\build
 echo       --no-clean             复用构建缓存，重打包更快
-echo       --no-install           缺少 PyInstaller 或运行时依赖时直接报错
+echo       --no-install           缺少 PyInstaller 或运行时依赖时直接报错（默认即不自动安装）
+echo       --install-deps         缺少依赖或 PyInstaller 时按锁定版本自动 pip 安装
 echo       --open                 打包成功后打开输出目录
 echo       --dry-run              只显示将要执行的命令
 echo   -h, --help                 显示本帮助
 echo.
-echo 说明：产物是单文件 exe，已内置 Python 与全部依赖，约 60-150 MB。
+echo 说明：产物是单文件 exe，已内置 Python 与全部依赖，当前实测约 70.3 MiB（73,678,259 字节）。
 echo.
 goto :end
 
@@ -405,12 +423,12 @@ endlocal & exit /b 2
 
 :err_no_python
 call :log "错误：未找到 Python 解释器"
-call :log "      请安装 Python 3.9 或更高版本，安装时勾选 Add python.exe to PATH"
+call :log "      请安装 Python 3.12 或更高版本，安装时勾选 Add python.exe to PATH"
 call :pause_if_interactive
 endlocal & exit /b 2
 
 :err_python_version
-call :log "错误：Python 版本过低，本项目需要 3.9 或更高版本"
+call :log "错误：Python 版本过低，本项目需要 3.12 或更高版本"
 "%PYEXE%" %PYVER% -c "import sys; print(sys.version)" 2>nul
 call :pause_if_interactive
 endlocal & exit /b 2
@@ -439,15 +457,16 @@ endlocal & exit /b 2
 
 :err_missing_deps
 call :log "错误：缺少打包所需的运行时依赖，无法收集文件"
-call :log "      ensure_deps 的输出里已列出缺哪几个；手工安装："
-call :log "        %PYEXE% %PYVER% -m pip install -e %ROOT%"
+call :log "      ensure_deps 的输出里已列出缺哪几个；手工安装（在项目根目录执行）："
+echo         pip install -e "%ROOT%"
 call :log "      网络不通时，请在有网的机器上装好依赖后再打包"
 call :pause_if_interactive
 endlocal & exit /b 2
 
 :err_no_pyinstaller
 call :log "错误：未安装 PyInstaller"
-call :log "      请执行：%PYEXE% %PYVER% -m pip install pyinstaller"
+call :log "      请执行：%PYEXE% %PYVER% -m pip install pyinstaller==6.22.3"
+call :log "      或重新运行 packaging\build.bat --install-deps 自动按固定版本安装"
 call :pause_if_interactive
 endlocal & exit /b 2
 

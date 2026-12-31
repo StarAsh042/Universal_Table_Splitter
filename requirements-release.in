@@ -1,0 +1,16 @@
+# 发布与 CI 打包的唯一锁定输入（运行时依赖 + 构建工具）。
+# 修改后运行：
+#   python -m piptools compile --generate-hashes --allow-unsafe \
+#     --no-emit-index-url --no-emit-trusted-host \
+#     --output-file requirements-release.txt requirements-release.in
+# 生成的 requirements-release.txt 在 PR 中一并提交，供 release.yml 用 --require-hashes 安装。
+pandas>=2.0.3,<3.0
+PySide6>=6.6,<7
+openpyxl>=3.1.2,<4
+xlrd>=2.0.1,<3
+pywin32>=306; sys_platform == 'win32'
+pyinstaller==6.22.3
+build==1.6.1
+pip==26.3.1
+setuptools>=68
+wheel
