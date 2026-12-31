@@ -125,6 +125,24 @@ def test_version_resource_is_written_as_utf8(tmp_path):
         assert "表格分割器" in text
 
 
+def test_version_resource_uses_a_unique_temp_file(tmp_path):
+    """并发/连续构建不能共享固定临时文件名而互相覆盖版本资源。"""
+    first = _run_spec(tmp_path, "cp1252")
+    second = _run_spec(tmp_path, "cp1252")
+
+    assert first.returncode == 0, first.stderr
+    assert second.returncode == 0, second.stderr
+    first_path = Path(re.search(r"VERSION_FILE (.+)", first.stdout).group(1).strip())
+    second_path = Path(re.search(r"VERSION_FILE (.+)", second.stdout).group(1).strip())
+    try:
+        assert first_path != second_path
+        assert first_path.exists()
+        assert second_path.exists()
+    finally:
+        first_path.unlink(missing_ok=True)
+        second_path.unlink(missing_ok=True)
+
+
 def _analysis_kwargs() -> dict:
     """静态解析 spec 里 ``Analysis(...)`` 的关键字参数。
 
@@ -159,6 +177,28 @@ def _collected_packages() -> list[str]:
         if "openpyxl" in names:
             return names
     raise AssertionError("spec 里找不到 collect_all 的目标包列表")
+
+
+def _exe_kwargs() -> dict:
+    """静态解析 spec 里 ``EXE(...)`` 的字面量关键字参数。"""
+    tree = ast.parse(SPEC_PATH.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "EXE":
+            resolved: dict = {}
+            for keyword in node.keywords:
+                if not keyword.arg:
+                    continue
+                try:
+                    resolved[keyword.arg] = ast.literal_eval(keyword.value)
+                except ValueError:
+                    continue
+            return resolved
+    raise AssertionError("spec 里找不到 EXE(...) 调用")
+
+
+def test_spec_disables_upx():
+    """默认不启用 UPX：构建机不依赖 UPX，也避免压缩产物误报。"""
+    assert _exe_kwargs()["upx"] is False
 
 
 def test_spec_excludes_the_tkinter_stack():
