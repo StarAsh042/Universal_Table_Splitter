@@ -53,8 +53,8 @@ from ..config import (
     WINDOW_MIN_WIDTH,
 )
 from ..core.deps import missing_dependencies
-from ..core.job import SplitJob, cleanup_files, collect_errors
-from ..core.plan import chunk_count, guess_output_dir, parse_chunk_size, parse_num_format
+from ..core.job import SplitJob, build_job, cleanup_files, collect_errors
+from ..core.plan import chunk_count, parse_chunk_size
 from ..core.readers import (
     export_formats_for,
     is_supported,
@@ -553,13 +553,11 @@ class MainWindow(QMainWindow):
         input_path = self._expand_path(raw_input)
 
         raw_output = self.output_picker.path()
-        output_dir = self._expand_path(raw_output) if raw_output else guess_output_dir(input_path)
-
-        return SplitJob(
-            input_path=input_path,
-            output_dir=output_dir,
-            chunk_size=parse_chunk_size(self.size_edit.text()),
-            digits=parse_num_format(self.format_edit.text()),
+        return build_job(
+            input_path,
+            output_dir=Path(raw_output) if raw_output else None,
+            chunk_size=self.size_edit.text(),
+            digits=self.format_edit.text(),
             export_format=self._current_export_format(),
             sheet=self._current_sheet(),
             fidelity=self.fidelity_check.isChecked(),

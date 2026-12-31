@@ -19,6 +19,7 @@ import pandas as pd
 from ..config import (
     DEFAULT_CHUNK_SIZE,
     DEFAULT_EXPORT_FORMAT,
+    DEFAULT_NUM_FORMAT,
     MAX_CHUNK_SIZE,
     MAX_NUM_DIGITS,
     MIN_CHUNK_SIZE,
@@ -27,8 +28,23 @@ from ..config import (
 )
 from ..errors import AppError, CanceledByUser, FileFormatError, OutputError, ValidationError
 from ..logging_setup import safe_log_path
-from .plan import build_output_name, chunk_count, format_suffix
-from .readers import CancelToken, ReadOptions, SourceInfo, TableSource, is_supported, open_table
+from .plan import (
+    build_output_name,
+    chunk_count,
+    format_suffix,
+    guess_output_dir,
+    parse_chunk_size,
+    parse_num_format,
+)
+from .readers import (
+    CancelToken,
+    ReadOptions,
+    SourceInfo,
+    TableSource,
+    export_formats_for,
+    is_supported,
+    open_table,
+)
 from .writers import (
     EXPORT_FORMATS,
     ConflictPolicy,
@@ -75,6 +91,38 @@ class SplitJob:
 
     def output_path(self, index: int) -> Path:
         return self.output_dir / self.output_name(index)
+
+
+def build_job(
+    input_path: Path,
+    *,
+    output_dir: Path | None = None,
+    chunk_size: str = str(DEFAULT_CHUNK_SIZE),
+    digits: str = DEFAULT_NUM_FORMAT,
+    export_format: str | None = None,
+    sheet: str | None = None,
+    fidelity: bool = True,
+    escape_formulas: bool = False,
+    conflict_policy: ConflictPolicy = ConflictPolicy.OVERWRITE,
+    force_stream: bool = False,
+) -> SplitJob:
+    """从用户原始输入构造任务，统一 CLI 与 GUI 的默认值、解析与参数校验。"""
+    resolved_input = input_path.expanduser()
+    resolved_output = (
+        output_dir.expanduser() if output_dir is not None else guess_output_dir(resolved_input)
+    )
+    return SplitJob(
+        input_path=resolved_input,
+        output_dir=resolved_output,
+        chunk_size=parse_chunk_size(chunk_size),
+        digits=parse_num_format(digits),
+        export_format=export_format or export_formats_for(resolved_input)[0],
+        sheet=sheet,
+        fidelity=fidelity,
+        escape_formulas=escape_formulas,
+        conflict_policy=conflict_policy,
+        force_stream=force_stream,
+    )
 
 
 @dataclass(frozen=True)

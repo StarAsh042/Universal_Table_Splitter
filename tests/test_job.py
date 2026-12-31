@@ -16,6 +16,7 @@ from universal_table_splitter.core import job as job_module
 from universal_table_splitter.core import writers as writers_module
 from universal_table_splitter.core.job import (
     SplitJob,
+    build_job,
     cleanup_files,
     collect_errors,
     preflight,
@@ -53,6 +54,63 @@ class _TrackingSource:
 
 
 # --------------------------------------------------------------------------- 校验
+
+
+def test_build_job_resolves_defaults_and_parses_text(basic_csv):
+    job = build_job(basic_csv, chunk_size=" 2,000 ", digits="03")
+    assert job.input_path == basic_csv
+    assert job.output_dir == basic_csv.parent
+    assert job.chunk_size == 2000
+    assert job.digits == 2
+    assert job.export_format == "csv"
+    assert job.sheet is None
+    assert job.fidelity is True
+    assert job.escape_formulas is False
+    assert job.conflict_policy is ConflictPolicy.OVERWRITE
+    assert job.force_stream is False
+
+
+def test_build_job_uses_input_type_default_export(json_file):
+    job = build_job(json_file, chunk_size="3", digits="001")
+    assert job.export_format == "json"
+
+
+def test_build_job_passes_through_explicit_options(basic_csv, tmp_path):
+    out = tmp_path / "out"
+    job = build_job(
+        basic_csv,
+        output_dir=out,
+        chunk_size="3",
+        digits="001",
+        export_format="xlsx",
+        sheet="Sheet1",
+        fidelity=False,
+        escape_formulas=True,
+        conflict_policy=ConflictPolicy.INDEX,
+        force_stream=True,
+    )
+    assert job.output_dir == out
+    assert job.export_format == "xlsx"
+    assert job.sheet == "Sheet1"
+    assert job.fidelity is False
+    assert job.escape_formulas is True
+    assert job.conflict_policy is ConflictPolicy.INDEX
+    assert job.force_stream is True
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_key"),
+    [
+        ({"chunk_size": "0"}, "err.invalid_chunk_size"),
+        ({"chunk_size": "abc"}, "err.invalid_chunk_size"),
+        ({"digits": "03d"}, "err.invalid_number"),
+        ({"digits": ""}, "err.invalid_number"),
+    ],
+)
+def test_build_job_validates_raw_inputs(basic_csv, overrides, expected_key):
+    with pytest.raises(AppError) as info:
+        build_job(basic_csv, **overrides)
+    assert info.value.key == expected_key
 
 
 def test_collect_errors_accepts_valid_job(basic_csv, out_dir):

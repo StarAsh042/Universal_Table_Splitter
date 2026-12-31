@@ -17,9 +17,8 @@ from pathlib import Path
 from . import __version__
 from .config import DEFAULT_CHUNK_SIZE, DEFAULT_NUM_FORMAT
 from .core.deps import ensure_required
-from .core.job import SplitJob, cleanup_files, preflight, run_split
-from .core.plan import guess_output_dir, parse_chunk_size, parse_num_format
-from .core.readers import export_formats_for, is_supported, supported_extensions
+from .core.job import SplitJob, build_job, cleanup_files, preflight, run_split
+from .core.readers import is_supported, supported_extensions
 from .core.writers import ConflictPolicy, export_formats
 from .errors import AppError, CanceledByUser
 from .i18n import SUPPORTED_LANGS, render_error, tr
@@ -86,16 +85,12 @@ def _build_job(args: argparse.Namespace) -> SplitJob:
             "err.invalid_file",
             exts=", ".join(supported_extensions()),
         )
-    output_dir = Path(args.output).expanduser() if args.output else guess_output_dir(input_path)
-    chunk_size = parse_chunk_size(args.rows)
-    digits = parse_num_format(args.digits)
-    export_format = args.export_format or export_formats_for(input_path)[0]
-    return SplitJob(
-        input_path=input_path,
-        output_dir=output_dir,
-        chunk_size=chunk_size,
-        digits=digits,
-        export_format=export_format,
+    return build_job(
+        input_path,
+        output_dir=Path(args.output) if args.output else None,
+        chunk_size=args.rows,
+        digits=args.digits,
+        export_format=args.export_format,
         sheet=args.sheet,
         fidelity=not args.no_fidelity,
         escape_formulas=args.escape_formulas,
