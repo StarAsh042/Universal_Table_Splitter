@@ -11,7 +11,7 @@ import logging
 import os
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pandas as pd
@@ -48,6 +48,7 @@ from .readers import (
 from .writers import (
     EXPORT_FORMATS,
     ConflictPolicy,
+    ExportSpec,
     get_spec,
     resolve_conflict,
     translate_os_error,
@@ -320,7 +321,7 @@ def preflight(
 # --------------------------------------------------------------------------- 执行
 
 
-def run_split(  # noqa: C901 - T8 拆分前保留
+def run_split(
     job: SplitJob,
     *,
     on_progress: Callable[[ProgressEvent], None] | None = None,
@@ -336,81 +337,162 @@ def run_split(  # noqa: C901 - T8 拆分前保留
     - 取消是**协作式**的：写入是原子的，因此不会留下半写的文件。
     """
     started = time.perf_counter()
-    written: list[Path] = []
-    created: list[Path] = []
-    overwritten: list[Path] = []
-    rows = 0
-    index = 0
-    info: SourceInfo | None = None
-
-    def attach_partial(error: AppError) -> AppError:
-        error.partial_files = tuple(created)
-        error.overwritten_files = tuple(overwritten)
-        return error
-
     try:
-        validate_job(job)
-        spec = get_spec(job.export_format)
-        try:
-            job.output_dir.mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
-            raise translate_os_error(exc, job.output_dir) from exc
+        spec = _prepare_output(job)
         if source is None:
             source = open_table(job.input_path, job.read_options, cancel)
         info = source.info
-        total = job.total_rows if job.total_rows is not None else info.total_rows
-        last_emit = 0.0
-        for chunk in source.iter_chunks(job.chunk_size, cancel=cancel):
-            if cancel is not None and cancel.is_set():
-                raise CanceledByUser(_partial(written, created, rows, started, info))
-            index += 1
-            target = resolve_conflict(job.output_path(index), job.conflict_policy)
-            existed = target.exists()
-            try:
-                write_chunk(chunk, target, spec, escape_formulas=job.escape_formulas)
-            except OSError as exc:
-                raise translate_os_error(exc, target) from exc
-            written.append(target)
-            if existed:
-                overwritten.append(target)
-            else:
-                created.append(target)
-            rows += len(chunk)
-            now = time.perf_counter()
-            if on_progress is not None and now - last_emit >= PROGRESS_MIN_INTERVAL_S:
-                last_emit = now
-                on_progress(ProgressEvent(index, rows, total, target))
-        # 迭代器在检查到取消后会直接停止产出，因此循环退出后必须再判一次，
-        # 否则"取消"会被当成"正常完成"，界面会报告成功。
-        if cancel is not None and cancel.is_set():
-            raise CanceledByUser(_partial(written, created, rows, started, info))
-        if index == 0:
-            raise AppError("err.empty_table")  # noqa: TRY301 - 空表在分块循环后判定
-        if on_progress is not None:
-            on_progress(ProgressEvent(index, rows, total, written[-1]))
-        logger.info("split finished: %d files, %d rows", len(written), rows)
-        return SplitResult(
-            tuple(written), rows, time.perf_counter() - started, False, info, tuple(created)
+        result = _split_chunks(
+            job,
+            source,
+            spec,
+            on_progress=on_progress,
+            cancel=cancel,
+            started=started,
+            info=info,
         )
-    except AppError as exc:
-        attach_partial(exc)
-        raise
-    except csv.Error as exc:
-        raise attach_partial(AppError("err.read_failed", message=str(exc))) from exc
-    except MemoryError as exc:
-        logger.exception("out of memory while splitting")
-        raise attach_partial(AppError("err.out_of_memory")) from exc
-    except UnicodeDecodeError as exc:
-        raise attach_partial(AppError("err.encoding", path=str(job.input_path))) from exc
-    except pd.errors.EmptyDataError as exc:
-        raise attach_partial(AppError("err.empty_table")) from exc
-    except pd.errors.ParserError as exc:
-        raise attach_partial(AppError("err.read_failed", message=str(exc))) from exc
-    except OSError as exc:
-        raise attach_partial(AppError("err.read_failed", message=exc.strerror or str(exc))) from exc
+        logger.info("split finished: %d files, %d rows", len(result.files), result.rows)
+    except Exception as exc:
+        app = _translate_read_error(exc, job)
+        if app is None:
+            raise
+        raise app from exc
+    else:
+        return result
     finally:
         if source is not None:
             source.close()
+
+
+@dataclass
+class _RunAccumulator:
+    written: list[Path] = field(default_factory=list)
+    created: list[Path] = field(default_factory=list)
+    overwritten: list[Path] = field(default_factory=list)
+    rows: int = 0
+    index: int = 0
+
+
+def _prepare_output(job: SplitJob) -> ExportSpec:
+    validate_job(job)
+    spec = get_spec(job.export_format)
+    try:
+        job.output_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise translate_os_error(exc, job.output_dir) from exc
+    return spec
+
+
+def _split_chunks(
+    job: SplitJob,
+    source: TableSource,
+    spec: ExportSpec,
+    *,
+    on_progress: Callable[[ProgressEvent], None] | None,
+    cancel: CancelToken | None,
+    started: float,
+    info: SourceInfo,
+) -> SplitResult:
+    acc = _RunAccumulator()
+    total = job.total_rows if job.total_rows is not None else info.total_rows
+    try:
+        _write_chunks(
+            job,
+            source,
+            spec,
+            total=total,
+            on_progress=on_progress,
+            cancel=cancel,
+            acc=acc,
+        )
+    except AppError as exc:
+        _attach_partial(exc, acc)
+        raise
+    except Exception as exc:
+        app = _translate_read_error(exc, job)
+        if app is None:
+            raise
+        _attach_partial(app, acc)
+        raise app from exc
+    # 迭代器在检查到取消后会直接停止产出，因此循环退出后必须再判一次，
+    # 否则"取消"会被当成"正常完成"，界面会报告成功。
+    if cancel is not None and cancel.is_set():
+        raise CanceledByUser(_partial(acc.written, acc.created, acc.rows, started, info))
+    if acc.index == 0:
+        raise AppError("err.empty_table")
+    if on_progress is not None:
+        on_progress(ProgressEvent(acc.index, acc.rows, total, acc.written[-1]))
+    return SplitResult(
+        tuple(acc.written),
+        acc.rows,
+        time.perf_counter() - started,
+        False,
+        info,
+        tuple(acc.created),
+    )
+
+
+def _write_chunks(
+    job: SplitJob,
+    source: TableSource,
+    spec: ExportSpec,
+    *,
+    total: int,
+    on_progress: Callable[[ProgressEvent], None] | None,
+    cancel: CancelToken | None,
+    acc: _RunAccumulator,
+) -> None:
+    last_emit = 0.0
+    for chunk in source.iter_chunks(job.chunk_size, cancel=cancel):
+        if cancel is not None and cancel.is_set():
+            break
+        acc.index += 1
+        target, existed = _write_chunk_file(job, spec, chunk, acc.index)
+        acc.written.append(target)
+        if existed:
+            acc.overwritten.append(target)
+        else:
+            acc.created.append(target)
+        acc.rows += len(chunk)
+        now = time.perf_counter()
+        if on_progress is not None and now - last_emit >= PROGRESS_MIN_INTERVAL_S:
+            last_emit = now
+            on_progress(ProgressEvent(acc.index, acc.rows, total, target))
+
+
+def _write_chunk_file(
+    job: SplitJob, spec: ExportSpec, chunk: pd.DataFrame, index: int
+) -> tuple[Path, bool]:
+    target = resolve_conflict(job.output_path(index), job.conflict_policy)
+    existed = target.exists()
+    try:
+        write_chunk(chunk, target, spec, escape_formulas=job.escape_formulas)
+    except OSError as exc:
+        raise translate_os_error(exc, target) from exc
+    return target, existed
+
+
+def _attach_partial(error: AppError, acc: _RunAccumulator) -> AppError:
+    error.partial_files = tuple(acc.created)
+    error.overwritten_files = tuple(acc.overwritten)
+    return error
+
+
+def _translate_read_error(exc: BaseException, job: SplitJob) -> AppError | None:
+    if isinstance(exc, csv.Error):
+        return AppError("err.read_failed", message=str(exc))
+    if isinstance(exc, MemoryError):
+        logger.exception("out of memory while splitting")
+        return AppError("err.out_of_memory")
+    if isinstance(exc, UnicodeDecodeError):
+        return AppError("err.encoding", path=str(job.input_path))
+    if isinstance(exc, pd.errors.EmptyDataError):
+        return AppError("err.empty_table")
+    if isinstance(exc, pd.errors.ParserError):
+        return AppError("err.read_failed", message=str(exc))
+    if isinstance(exc, OSError):
+        return AppError("err.read_failed", message=exc.strerror or str(exc))
+    return None
 
 
 def _partial(

@@ -31,6 +31,8 @@
 - 静态检查分级：启用 `S`、`TRY`、`RUF`、`C901` 与 `PLR2004`；测试目录通过
   per-file-ignores 忽略全角标点、魔法数与 `S101`，中文标点加入 `allowed-confusables`，
   其余告警用定向 `noqa` 记录，`F`/`E9`/`S`/`TRY` 保持失败。
+- 拆分 `run_split` 与 CLI `main` 的长函数，抽取输出写入、错误翻译与执行/提示辅助函数；
+  复杂度回落到阈值内并移除临时 `C901` 豁免，行为不变。
 - Python 支持范围收口到 3.12–3.13（`requires-python >=3.12`）；新增 CI 工作流执行 `ruff` 与
   Windows 上 Python 3.12/3.13 快速测试。
 - 发布工作流 actions 固定到 40 位提交 SHA；依赖按带哈希的 `requirements-release.txt` 安装；
