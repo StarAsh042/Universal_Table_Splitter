@@ -44,7 +44,7 @@
 
 ### 运行环境
 
-- Python **3.9 – 3.12**
+- Python **3.12 – 3.13**
 - 需要 PySide6（`pip` 会自动安装，无需单独配置）；Qt 6 自带高 DPI 缩放
 
 ### 安装依赖
@@ -228,7 +228,9 @@ Universal_Table_Splitter/
 ├── splitter.py                    # 兼容入口（也是 PyInstaller 的入口脚本）
 ├── pyproject.toml                 # 项目元数据 + 依赖 + pytest/ruff 配置（唯一事实来源）
 ├── README.md  CHANGELOG.md  LICENSE
-├── .github/workflows/release.yml  # ★ 自动打包 + 自动发布（仅 Windows，不跑测试）
+├── .github/workflows/
+│   ├── ci.yml                     # PR/push：ruff + Python 3.12/3.13 快速测试
+│   └── release.yml                # ★ 自动打包 + 自动发布（仅 Windows，不跑测试）
 ├── .pre-commit-config.yaml        # 提交前 ruff 检查与格式化
 ├── docs/
 │   ├── RELEASE.md                 # ★ 发布流程 + GitHub 侧配置清单（Splitter 令牌/权限）
@@ -343,7 +345,8 @@ packaging\build.bat -h                     :: 查看全部选项
 
 ## 发布新版本（自动化）
 
-GitHub Actions 只负责**打包与发布，不运行任何测试**。打一个标签即可完成全流程：
+GitHub Actions 会在 PR 与推送到 `dev` / `main` 时运行 `ruff check` 与快速测试
+（Python 3.12 / 3.13）；发布工作流只负责**打包与发布**。打一个标签即可完成全流程：
 
 ```bash
 # 1) 先改版本号（唯一来源）

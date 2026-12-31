@@ -2,8 +2,9 @@
 
 本文档说明自动化打包 / 发布流程，以及**在 GitHub 仓库上需要做的一次性配置**。
 
-> 工作流**不运行任何测试**：CI 只负责打包与发布。
-> lint 与 pytest 请在本地跑（`pre-commit install` + `pytest`）。
+> 发布工作流**只负责打包与发布**，不运行测试；lint 与快速测试由
+> `.github/workflows/ci.yml` 在 PR / push 时执行。
+> 本地也可用 `pre-commit install` 与 `pytest` 把关。
 
 ---
 

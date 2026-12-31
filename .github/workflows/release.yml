@@ -1,8 +1,8 @@
 # =============================================================================
 #  Release —— 自动打包 + 自动发布（仅 Windows）
 #
-#  这个工作流**只做打包与发布，不运行任何测试**（lint / pytest 均不在 CI 中执行，
-#  请用本地 pre-commit 与 pytest 把关）。
+#  这个工作流**只做打包与发布，不运行任何测试**（lint / pytest 由 ci.yml 在 PR/push
+#  时执行，本地也可用 pre-commit 与 pytest 把关）。
 #
 #  本工作流不在 Ubuntu / Linux 上打包，也不产出任何 Linux 制品：
 #  所有作业都跑在 windows-latest 上，产物只有 exe 与纯 Python 分发包。
