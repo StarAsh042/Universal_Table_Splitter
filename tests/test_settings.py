@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from universal_table_splitter.settings import Settings, config_dir, log_dir
+from universal_table_splitter.settings import Settings, config_dir, log_dir, parse_geometry
 
 
 def test_defaults_when_file_missing(tmp_path):
@@ -24,7 +24,7 @@ def test_roundtrip(tmp_path):
         fidelity=False,
         escape_formulas=True,
         last_output_dir="D:/out",
-        geometry="900x700+10+10",
+        geometry="900x800+10+10",
     )
     original.save(path)
     loaded = Settings.load(path)
@@ -84,3 +84,42 @@ def test_save_failure_is_swallowed(tmp_path):
 def test_platform_paths_are_inside_home_or_appdata():
     assert config_dir().is_absolute()
     assert log_dir().is_absolute()
+
+
+def test_chunk_size_is_clamped_to_valid_range(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"chunk_size": 0}), encoding="utf-8")
+    assert Settings.load(path).chunk_size == 1
+    path.write_text(json.dumps({"chunk_size": 2_000_000}), encoding="utf-8")
+    assert Settings.load(path).chunk_size == 1_000_000
+    path.write_text(json.dumps({"chunk_size": "-5"}), encoding="utf-8")
+    assert Settings.load(path).chunk_size == 1
+
+
+def test_num_format_is_truncated_or_defaulted(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"num_format": "00000000000"}), encoding="utf-8")
+    assert Settings.load(path).num_format == "0000000000"
+    path.write_text(json.dumps({"num_format": "00a"}), encoding="utf-8")
+    assert Settings.load(path).num_format == Settings().num_format
+
+
+def test_lang_export_format_and_geometry_fall_back(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text(
+        json.dumps({"lang": "xx", "export_format": "pdf", "geometry": "700x700+1+1"}),
+        encoding="utf-8",
+    )
+    loaded = Settings.load(path)
+    assert loaded.lang == Settings().lang
+    assert loaded.export_format == Settings().export_format
+    assert loaded.geometry == Settings().geometry
+
+
+def test_parse_geometry_accepts_valid_and_rejects_small_or_malformed():
+    assert parse_geometry("1000x900") == (1000, 900, None, None)
+    assert parse_geometry("900x800+10-20") == (900, 800, 10, -20)
+    assert parse_geometry("859x900") is None
+    assert parse_geometry("1000x759") is None
+    assert parse_geometry("1000*900") is None
+    assert parse_geometry("") is None

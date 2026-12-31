@@ -28,10 +28,6 @@ class AppError(Exception):
         self.ctx = ctx
         super().__init__(f"{self.key} {ctx}" if ctx else self.key)
 
-    def as_dict(self) -> dict[str, Any]:
-        """序列化，便于跨线程通过队列传递。"""
-        return {"key": self.key, "ctx": dict(self.ctx)}
-
 
 class ValidationError(AppError):
     """参数校验失败。"""

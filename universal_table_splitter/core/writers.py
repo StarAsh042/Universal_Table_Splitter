@@ -44,7 +44,6 @@ class ExportSpec:
     key: str
     ext: str
     write: Callable[[pd.DataFrame, Path], None]
-    text_based: bool = False
 
     def __call__(self, frame: pd.DataFrame, path: Path) -> None:
         self.write(frame, path)
@@ -75,11 +74,11 @@ def _write_html(frame: pd.DataFrame, path: Path) -> None:
 
 EXPORT_FORMATS: Mapping[str, ExportSpec] = MappingProxyType(
     {
-        "csv": ExportSpec("csv", ".csv", _write_csv, text_based=True),
-        "tsv": ExportSpec("tsv", ".tsv", _write_tsv, text_based=True),
+        "csv": ExportSpec("csv", ".csv", _write_csv),
+        "tsv": ExportSpec("tsv", ".tsv", _write_tsv),
         "xlsx": ExportSpec("xlsx", ".xlsx", _write_xlsx),
         "json": ExportSpec("json", ".json", _write_json),
-        "html": ExportSpec("html", ".html", _write_html, text_based=True),
+        "html": ExportSpec("html", ".html", _write_html),
     }
 )
 

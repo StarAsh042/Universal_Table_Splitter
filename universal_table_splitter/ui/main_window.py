@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import re
 import sys
 import threading
 from dataclasses import replace
@@ -65,7 +64,7 @@ from ..core.readers import (
 from ..core.writers import ConflictPolicy, export_formats
 from ..errors import AppError
 from ..i18n import SUPPORTED_LANGS, render_error, tr
-from ..settings import Settings
+from ..settings import Settings, parse_geometry
 from .preview import PreviewTable, SourceLoader
 from .widgets import PathPicker, make_label, make_separator
 from .worker import PreflightWorker, SplitWorker
@@ -75,14 +74,11 @@ logger = logging.getLogger(__name__)
 #: 用户停止输入路径后，等这么久再开始读文件（避免每敲一个字符就打开一次文件）
 PREVIEW_DEBOUNCE_MS = 350
 
-_GEOMETRY_PATTERN = re.compile(r"^(\d+)x(\d+)(?:([+-]\d+)([+-]\d+))?$")
-
 
 class UiState(Enum):
     """界面状态。控件可用性完全由它决定，避免各处零散地 setEnabled。"""
 
     IDLE = auto()
-    PREVIEWING = auto()
     SCANNING = auto()
     RUNNING = auto()
     CANCELLING = auto()
@@ -351,12 +347,12 @@ class MainWindow(QMainWindow):
         self.input_picker.set_last_dir(self._settings.last_input_dir)
         self.output_picker.set_last_dir(self._settings.last_output_dir)
 
-        match = _GEOMETRY_PATTERN.match(self._settings.geometry or WINDOW_GEOMETRY)
-        if match:
-            width, height, x, y = match.groups()
-            self.resize(int(width), int(height))
+        parsed = parse_geometry(self._settings.geometry) or parse_geometry(WINDOW_GEOMETRY)
+        if parsed is not None:
+            width, height, x, y = parsed
+            self.resize(width, height)
             if x is not None and y is not None:
-                self.move(int(x), int(y))
+                self.move(x, y)
 
     def _collect_settings(self) -> Settings:
         try:
