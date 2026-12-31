@@ -9,6 +9,8 @@ from __future__ import annotations
 from ..errors import DependencyError
 from .dependency_table import DEPENDENCIES, Dependency, is_available
 
+__all__ = ["DEPENDENCIES", "Dependency", "ensure_required", "is_available", "missing_dependencies"]
+
 
 def missing_dependencies() -> tuple[Dependency, ...]:
     return tuple(dep for dep in DEPENDENCIES if not is_available(dep.module))
