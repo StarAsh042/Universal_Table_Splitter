@@ -22,6 +22,7 @@ import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ENSURE_PATH = PROJECT_ROOT / "packaging" / "ensure_deps.py"
+TABLE_PATH = PROJECT_ROOT / "universal_table_splitter" / "core" / "dependency_table.py"
 
 
 def _load_module():
@@ -86,32 +87,62 @@ def test_ensure_deps_never_imports_the_project_package():
                 assert not alias.name.startswith("universal_table_splitter"), alias.name
 
 
-def test_parsed_registry_matches_the_real_module():
-    """解析结果必须和 ``core/deps.py`` 里真实的对象逐条一致。
+def test_registry_matches_the_real_module():
+    """按路径加载的共享表必须和 ``core.deps`` 里真实的对象逐条一致。
 
-    "读源码"这层间接一旦跑偏（比如有人改成动态构造），这里立刻报警。
     本测试环境里 pandas 是装好的，可以安全导入真实模块做对照。
     """
     from universal_table_splitter.core.deps import DEPENDENCIES
 
-    parsed = [(d.module, d.package) for d in ensure_deps.read_registry()]
+    loaded = [(d.module, d.package) for d in ensure_deps.read_registry()]
     actual = [(d.module, d.package) for d in DEPENDENCIES]
-    assert parsed == actual
+    assert loaded == actual
 
 
-def test_parsed_registry_is_not_empty():
+def test_registry_is_not_empty():
     assert len(ensure_deps.read_registry()) >= 3
 
 
-def test_parse_rejects_a_dynamic_registry():
-    """换成动态构造时必须明确报错，而不是悄悄漏检。"""
-    with pytest.raises(SystemExit):
-        ensure_deps._parse_registry("DEPENDENCIES = build_registry()\n")
+def _registry_literal(tree: ast.Module) -> ast.expr | None:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            if any(getattr(target, "id", "") == "DEPENDENCIES" for target in node.targets):
+                return node.value
+        elif isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == "DEPENDENCIES":
+            return node.value
+    return None
 
 
-def test_parse_rejects_entries_that_are_not_literal():
-    with pytest.raises(SystemExit):
-        ensure_deps._parse_registry("DEPENDENCIES = (make(name),)\n")
+def test_dependency_table_has_no_relative_or_project_imports():
+    """共享表模块必须能被干净环境按路径独立加载，不能依赖项目包或第三方库。"""
+    tree = ast.parse(TABLE_PATH.read_text(encoding="utf-8"))
+    allowed_roots = {"__future__", "dataclasses", "importlib", "typing"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            assert node.level == 0, "dependency_table.py 不能使用相对 import"
+            assert node.module, "ImportFrom 缺少模块名"
+            root = node.module.split(".")[0]
+            assert root in allowed_roots, node.module
+            assert not node.module.startswith("universal_table_splitter")
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                assert alias.name.split(".")[0] in allowed_roots, alias.name
+                assert not alias.name.startswith("universal_table_splitter")
+
+
+def test_dependency_table_is_a_literal_tuple_of_dependency_calls():
+    """DEPENDENCIES 必须保持纯字面量写法，避免再出现 AST 契约静默失效。"""
+    tree = ast.parse(TABLE_PATH.read_text(encoding="utf-8"))
+    value = _registry_literal(tree)
+    assert isinstance(value, ast.Tuple)
+    assert value.elts
+    for element in value.elts:
+        assert isinstance(element, ast.Call)
+        assert len(element.args) >= 3
+        assert all(isinstance(ast.literal_eval(arg), str) for arg in element.args)
+        for keyword in element.keywords:
+            assert keyword.arg == "required"
+            assert isinstance(ast.literal_eval(keyword.value), bool)
 
 
 def test_read_pinned_requirements_covers_registry_with_constraints():

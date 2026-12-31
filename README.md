@@ -206,6 +206,7 @@ universal_table_splitter/
 │   ├── readers.py        #   编码探测 / 分隔符嗅探 / 流式读取 / 安全预检
 │   ├── writers.py        #   导出注册表 / 原子写入 / 公式转义 / OS 错误翻译
 │   ├── job.py            #   SplitJob + run_split：校验 → 预检 → 执行 → 进度 → 取消
+│   ├── dependency_table.py # 纯字面量依赖表（core 与 packaging/ensure_deps.py 共用）
 │   └── deps.py           #   可选依赖自检
 ├── ui/                   # 界面层：PySide6，只负责交互与渲染
 │   ├── app.py            #   入口：QApplication 初始化 + 主题加载 + 开窗口
