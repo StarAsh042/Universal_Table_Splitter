@@ -276,7 +276,6 @@ endlocal & exit /b 2
 call :log "错误：缺少必需的运行时依赖，无法启动"
 call :log "      上面 ensure_deps 的输出已列出具体缺哪几个；手工安装："
 call :log "        %PYEXE% %PYVER% -m pip install -e %ROOT%"
-call :log "        %PYEXE% %PYVER% -m pip install -r %ROOT%\requirements.txt"
 call :log "      或者直接用打包好的 exe（自带全部依赖，目标机无需装 Python）："
 call :log "        packaging\build.bat"
 call :tail_log
