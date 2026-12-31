@@ -192,7 +192,7 @@ def test_is_available_handles_unimportable_parent(monkeypatch):
     """``find_spec`` 对父包缺失的模块会抛 ImportError，必须当成"不可用"。"""
 
     def boom(name, *args, **kwargs):
-        raise ImportError("no parent package")
+        raise ImportError("no parent package")  # noqa: TRY003
 
     monkeypatch.setattr(ensure_deps.importlib.util, "find_spec", boom)
     assert ensure_deps.is_available("pandas") is False
@@ -230,7 +230,7 @@ def test_ensure_never_prompts_for_input(monkeypatch):
     """无论是否交互，都不能用 input() 阻塞构建或启动脚本。"""
 
     def boom(prompt=""):  # pragma: no cover - 不应被调用
-        raise AssertionError("ensure_deps 不应交互提问")
+        raise AssertionError("ensure_deps 不应交互提问")  # noqa: TRY003
 
     monkeypatch.setattr("builtins.input", boom)
     install_registry(monkeypatch, set(), ("pandas",))
@@ -325,7 +325,7 @@ def test_install_packages_targets_the_running_interpreter(capsys):
 
 def test_install_packages_with_nothing_to_do_skips_pip():
     def runner(command):  # pragma: no cover - 不该被调用
-        raise AssertionError("空列表不该调用 pip")
+        raise AssertionError("空列表不该调用 pip")  # noqa: TRY003
 
     assert ensure_deps.install_packages([], runner=runner) is True
 

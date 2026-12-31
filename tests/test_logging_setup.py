@@ -114,7 +114,7 @@ def test_excepthooks_log_uncaught_errors_and_ignore_keyboard_interrupt(log_env):
     ls.setup_logging(level=logging.INFO, console_level=logging.CRITICAL, force=True)
 
     try:
-        raise RuntimeError("boom at /home/alice/secret")
+        raise RuntimeError("boom at /home/alice/secret")  # noqa: TRY003, TRY301
     except RuntimeError:
         sys.excepthook(*sys.exc_info())
     sys.excepthook(KeyboardInterrupt, KeyboardInterrupt(), None)

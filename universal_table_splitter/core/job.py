@@ -320,7 +320,7 @@ def preflight(
 # --------------------------------------------------------------------------- 执行
 
 
-def run_split(
+def run_split(  # noqa: C901 - T8 拆分前保留
     job: SplitJob,
     *,
     on_progress: Callable[[ProgressEvent], None] | None = None,
@@ -385,7 +385,7 @@ def run_split(
         if cancel is not None and cancel.is_set():
             raise CanceledByUser(_partial(written, created, rows, started, info))
         if index == 0:
-            raise AppError("err.empty_table")
+            raise AppError("err.empty_table")  # noqa: TRY301 - 空表在分块循环后判定
         if on_progress is not None:
             on_progress(ProgressEvent(index, rows, total, written[-1]))
         logger.info("split finished: %d files, %d rows", len(written), rows)

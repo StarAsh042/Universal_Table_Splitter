@@ -283,7 +283,7 @@ def test_csv_error_is_translated_and_tracks_partial_files(basic_csv, out_dir):
 
         def iter_chunks(self, size, cancel=None):
             yield pd.DataFrame({"id": ["001", "002"], "artist": ["a", "b"]})
-            raise csv.Error("field larger than field limit (131072)")
+            raise csv.Error("field larger than field limit (131072)")  # noqa: TRY003
 
         def close(self):
             self.closed = True

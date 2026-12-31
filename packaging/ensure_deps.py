@@ -64,7 +64,7 @@ def _load_dependency_table():
     """按文件路径加载共享依赖表，避免触发项目包的导入链。"""
     spec = importlib.util.spec_from_file_location("_uts_dependency_table", REGISTRY_SOURCE)
     if spec is None or spec.loader is None:  # pragma: no cover - 文件一定存在
-        raise SystemExit("[ensure_deps] FATAL 无法加载 core/dependency_table.py")
+        raise SystemExit("[ensure_deps] FATAL 无法加载 core/dependency_table.py")  # noqa: TRY003
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)

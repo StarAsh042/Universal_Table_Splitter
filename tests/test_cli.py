@@ -244,7 +244,7 @@ def test_cli_survives_narrow_console_encoding(tmp_path):
     source.write_text("id,artist\n1,甲\n2,乙\n", encoding="utf-8")
     target = workspace / "输出"
 
-    result = subprocess.run(
+    result = subprocess.run(  # noqa: S603 - 固定解释器运行仓库内模块
         [
             sys.executable,
             "-m",

@@ -28,6 +28,9 @@
    保持一致；设置值范围校验继续由 `Settings.load` 与既有测试保护，行为不变。
 - 依赖清单抽为纯字面量共享模块 `core/dependency_table.py`，`core.deps` 与
   `packaging/ensure_deps.py` 共用同一来源；`ensure_deps.py` 不再用 AST 解析源码。
+- 静态检查分级：启用 `S`、`TRY`、`RUF`、`C901` 与 `PLR2004`；测试目录通过
+  per-file-ignores 忽略全角标点、魔法数与 `S101`，中文标点加入 `allowed-confusables`，
+  其余告警用定向 `noqa` 记录，`F`/`E9`/`S`/`TRY` 保持失败。
 - Python 支持范围收口到 3.12–3.13（`requires-python >=3.12`）；新增 CI 工作流执行 `ruff` 与
   Windows 上 Python 3.12/3.13 快速测试。
 - 发布工作流 actions 固定到 40 位提交 SHA；依赖按带哈希的 `requirements-release.txt` 安装；

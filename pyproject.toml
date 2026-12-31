@@ -86,15 +86,39 @@ target-version = "py312"
 exclude = [".git", ".codebuddy", "build", "dist"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM", "RET", "PIE"]
+select = [
+    "E",
+    "F",
+    "W",
+    "I",
+    "UP",
+    "B",
+    "C4",
+    "SIM",
+    "RET",
+    "PIE",
+    "S",
+    "TRY",
+    "RUF",
+    "C901",
+    "PLR2004",
+]
 ignore = [
     "E501",   # 行长由 formatter 负责
     "B008",   # 允许在默认参数里调用函数（dataclass/typer 风格）
     "SIM108", # 允许 if/else 三元，不必强行改写可读性更好的分支
 ]
+allowed-confusables = ["，", "：", "；", "（", "）", "？", "＝"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["S101", "E402"]   # 测试允许 assert 与延迟导入
+"tests/*" = [
+    "S101",    # 测试允许 assert
+    "E402",    # 测试允许延迟导入
+    "RUF001",  # 测试数据包含中文全角标点与全角数字
+    "RUF002",
+    "RUF003",
+    "PLR2004", # 测试断言中的字面量阈值即预期值
+]
 
 [tool.ruff.lint.isort]
 known-first-party = ["universal_table_splitter"]

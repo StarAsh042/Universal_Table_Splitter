@@ -25,6 +25,8 @@ from .i18n import SUPPORTED_LANGS, render_error, tr
 from .logging_setup import make_console_encoding_safe, setup_logging
 from .settings import Settings
 
+_FULL_PROGRESS_PERCENT = 100
+
 
 def build_parser(lang: str = "cn") -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -102,15 +104,15 @@ def _build_job(args: argparse.Namespace) -> SplitJob:
 def _detect_lang(arguments: Sequence[str], default: str) -> str:
     """从原始参数中提前提取 --lang，供帮助文本与 argparse 使用。"""
     lang = default
-    for index, token in enumerate(arguments):
-        if token == "--lang" and index + 1 < len(arguments):
+    for index, argument in enumerate(arguments):
+        if argument == "--lang" and index + 1 < len(arguments):
             lang = arguments[index + 1]
-        elif token.startswith("--lang="):
-            lang = token.split("=", 1)[1]
+        elif argument.startswith("--lang="):
+            lang = argument.split("=", 1)[1]
     return lang
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:  # noqa: C901 - T8 拆分前保留
     arguments = list(argv) if argv is not None else sys.argv[1:]
     make_console_encoding_safe()
     # 先探测 lang 以决定帮助文本语言
@@ -230,8 +232,8 @@ class _ProgressReporter:
             )
 
     def finish(self) -> None:
-        if self._last < 100:
-            self._last = 100
+        if self._last < _FULL_PROGRESS_PERCENT:
+            self._last = _FULL_PROGRESS_PERCENT
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -68,7 +68,7 @@ def test_html_escapes_cell_content(tmp_path):
 def test_atomic_write_leaves_no_temp_file_on_failure(tmp_path):
     def boom(frame: pd.DataFrame, path: Path) -> None:
         Path(path).write_text("partial", encoding="utf-8")
-        raise RuntimeError("disk exploded")
+        raise RuntimeError("disk exploded")  # noqa: TRY003
 
     spec = ExportSpec("boom", ".csv", boom)
     with pytest.raises(RuntimeError):
