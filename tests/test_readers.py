@@ -243,6 +243,17 @@ def test_late_encoding_error_is_translated(tmp_path, force_stream):
     assert info.value.key == "err.encoding"
 
 
+def test_streaming_oversized_field_is_translated(tmp_path):
+    path = tmp_path / "huge.csv"
+    path.write_text("id,note\n001," + "x" * 200_000 + "\n", encoding="utf-8")
+
+    with pytest.raises(AppError) as info:
+        open_table(path, ReadOptions(force_stream=True))
+
+    assert info.value.key == "err.read_failed"
+    assert "field larger" in info.value.ctx["message"]
+
+
 def test_full_load_size_limit(monkeypatch, json_file):
     monkeypatch.setattr(readers, "MAX_FULL_LOAD_BYTES", 10)
     with pytest.raises(AppError) as info:

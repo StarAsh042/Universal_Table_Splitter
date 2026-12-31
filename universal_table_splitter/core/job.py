@@ -6,6 +6,7 @@ UI 与 CLI 都通过它驱动业务，因此可以被单元测试完整覆盖。
 
 from __future__ import annotations
 
+import csv
 import logging
 import os
 import time
@@ -340,6 +341,8 @@ def run_split(
     except AppError as exc:
         attach_partial(exc)
         raise
+    except csv.Error as exc:
+        raise attach_partial(AppError("err.read_failed", message=str(exc))) from exc
     except MemoryError as exc:
         logger.exception("out of memory while splitting")
         raise attach_partial(AppError("err.out_of_memory")) from exc

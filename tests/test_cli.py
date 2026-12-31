@@ -120,6 +120,16 @@ def test_empty_table_returns_code_2(tmp_path, out_dir, capsys):
     assert capsys.readouterr().err.strip()
 
 
+def test_oversized_csv_field_returns_code_2(tmp_path, out_dir, capsys):
+    source = tmp_path / "huge.csv"
+    source.write_text("id,note\n001," + "x" * 200_000 + "\n", encoding="utf-8")
+
+    code = cli.main([str(source), "-o", str(out_dir), "-n", "1", "--stream", "--lang", "en"])
+
+    assert code == 2
+    assert "field larger" in capsys.readouterr().err
+
+
 def test_gbk_input_is_supported(gbk_csv, out_dir):
     assert cli.main([str(gbk_csv), "-o", str(out_dir), "-n", "4", "-q"]) == 0
     frame = pd.read_csv(out_dir / "gbk_001.csv", dtype=str)
