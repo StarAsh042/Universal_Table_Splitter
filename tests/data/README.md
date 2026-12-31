@@ -1,7 +1,7 @@
 # 测试数据目录
 
 本目录用于存放**体积较大、不进版本库**的测试数据（见根目录 `.gitignore` 中的
-`tests/data/*.csv` 规则）。目录为空时，相关用例会自动跳过，不影响 `pytest` 的结果。
+`tests/data/*.csv` 规则）。目录为空时，默认快速测试不受影响；显式运行 `-m slow` 时相关用例会被跳过。
 
 ## 可选数据集：`danbooru_art_full.csv`
 
@@ -20,5 +20,5 @@
 pytest -m slow -v
 ```
 
-没有该文件时，这 5 个用例会被标记为 `deselected`（默认 `addopts` 已排除 `slow`），
-其余 **197 个用例仍然完整覆盖**所有核心逻辑。
+没有该文件时，显式运行 `pytest -m slow` 会把 5 个慢速用例标记为 `skipped`；
+默认 `pytest`（`addopts` 已排除 `slow`）运行其余 **333 个快速用例**，完整覆盖所有核心逻辑。
