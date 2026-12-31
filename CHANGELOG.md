@@ -24,6 +24,8 @@
   移除过时的 `type: ignore`；行为不变，`mypy --strict` 全包报错由 57 降至 28。
 - 读源类抽取公共基类 `_BaseSource`，统一整表切片、取消检查与关闭钩子；三个读源只保留
   打开与流式分帧逻辑，行为不变。
+ - CLI 与 GUI 的 `SplitJob` 组装统一走共享 `build_job`，默认输出目录、导出格式与原始输入解析
+   保持一致；设置值范围校验继续由 `Settings.load` 与既有测试保护，行为不变。
 - 依赖清单抽为纯字面量共享模块 `core/dependency_table.py`，`core.deps` 与
   `packaging/ensure_deps.py` 共用同一来源；`ensure_deps.py` 不再用 AST 解析源码。
 - Python 支持范围收口到 3.12–3.13（`requires-python >=3.12`）；新增 CI 工作流执行 `ruff` 与
