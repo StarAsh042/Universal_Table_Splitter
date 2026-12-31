@@ -70,8 +70,8 @@ def _run_spec(
 
     ``prelude`` 会在执行 spec **之前**运行，用来模拟"没装某个依赖"这类环境。
 
-    ``stdin=DEVNULL`` 是必须的：spec 现在会在缺依赖时问用户要不要联网安装，
-    测试里必须让它判定为"非交互"，否则会卡在等待输入上。
+    ``stdin=DEVNULL`` 模拟 CI / 管道：spec 默认只校验并打印显式安装命令，不会等待输入；
+    测试保留它作为兜底。
     """
     runner = tmp_path / "run_spec.py"
     runner.write_text(_RUNNER.format(spec=str(SPEC_PATH), prelude=prelude), encoding="utf-8")
@@ -276,20 +276,22 @@ def test_spec_aborts_when_a_runtime_dependency_is_missing(tmp_path):
     assert result.returncode != 0, "缺依赖时构建不应该成功"
     assert "FATAL missing-runtime-dependencies" in output
     assert "xlrd" in output
-    assert "pip install xlrd" in output  # 报错要能直接照着修
+    assert "auto-install disabled" in output
+    assert "xlrd>=2.0.1,<3" in output  # 报错要带版本约束，能直接照着修
+    assert "pip install" in output
     assert "SPEC_EXEC_OK" not in result.stdout  # 没走到最后的 Analysis
 
 
 def test_spec_does_not_hang_when_dependency_is_missing(tmp_path):
-    """缺依赖且处于非交互环境时，必须立刻失败而不是等用户输入。
+    """缺依赖时默认只提示显式安装命令并立刻失败，既不联网也不等待输入。
 
     构建脚本卡在 ``input()`` 上是很难排查的故障：CI 会一直等到超时。
     """
     result = _run_spec(tmp_path, "cp1252", prelude=_MISSING_XLRD)
 
     assert result.returncode != 0
-    assert "non-interactive: skip auto-install" in result.stdout
-    assert "pip install xlrd" in result.stdout  # 走到了"给出人工安装命令"这一步
+    assert "auto-install is opt-in: skip" in result.stdout
+    assert "xlrd>=2.0.1,<3" in result.stdout  # 走到了"给出带约束安装命令"这一步
 
 
 def test_spec_delegates_the_dependency_check_to_ensure_deps():
@@ -315,3 +317,120 @@ def test_ensure_deps_reads_the_apps_own_dependency_registry():
 
     assert "REGISTRY_SOURCE" in source
     assert "core" in source and "deps.py" in source
+
+
+# --------------------------------------------------------- 发布工作流与启动脚本
+
+RELEASE_WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "release.yml"
+RELEASE_LOCK = PROJECT_ROOT / "requirements-release.txt"
+RUN_BAT = PROJECT_ROOT / "run.bat"
+BUILD_BAT = PROJECT_ROOT / "packaging" / "build.bat"
+
+
+def _read_bat(path: Path) -> str:
+    """批处理文件必须是 GBK(cp936) + CRLF，且不能有 UTF-8 BOM。"""
+    raw = path.read_bytes()
+    assert not raw.startswith(b"\xef\xbb\xbf"), f"{path.name} 不应带 UTF-8 BOM"
+    assert b"\r\n" in raw, f"{path.name} 应为 CRLF"
+    assert b"\n" not in raw.replace(b"\r\n", b""), f"{path.name} 混入了 LF"
+    return raw.decode("gbk")
+
+
+def test_release_workflow_pins_every_action_to_a_full_commit_sha():
+    text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    refs = re.findall(r"uses:\s*([^\s#]+)", text)
+    assert refs
+    for ref in refs:
+        if ref.startswith("./"):
+            continue
+        assert re.search(r"@[0-9a-f]{40}$", ref), f"action 未固定到 40 位 SHA: {ref}"
+
+
+def test_release_workflow_installs_only_hash_locked_dependencies():
+    text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    lock = RELEASE_LOCK.read_text(encoding="utf-8")
+
+    assert "--require-hashes" in text
+    assert "--no-deps" in text
+    assert "requirements-release.txt" in text
+    assert "pip install . pyinstaller" not in text
+    assert "--upgrade pip" not in text
+    assert "--no-isolation" in text
+    assert "--hash=sha256:" in lock
+    for pin in ("pip==26.3.1", "build==1.6.1", "pyinstaller==6.22.3", "pandas==2.3.3"):
+        assert pin in lock, f"锁文件缺少固定版本 {pin}"
+
+
+def test_release_workflow_is_idempotent_and_never_clobbers_assets():
+    text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+
+    assert "--clobber" not in text
+    assert "--verify-tag" in text
+    assert "release upload" in text
+    assert "assets" in text and "Get-FileHash" in text
+
+
+def test_release_workflow_uses_minimal_token_with_fallback_and_logs_source():
+    text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+
+    assert "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}" in text
+    assert "FALLBACK_GH_TOKEN: ${{ secrets.Splitter }}" in text
+    assert "secrets.Splitter || secrets.GITHUB_TOKEN" not in text
+    assert "TOKEN_SOURCE" not in text  # 实际来源必须运行时打印，不能在派发时假定
+    assert "TokenSource" in text
+    assert "Switch-Fallback" in text
+
+
+def test_release_workflow_smokes_the_exe_before_publishing():
+    text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+
+    assert "QT_QPA_PLATFORM" in text
+    assert "LOCALAPPDATA" in text
+    assert "--version" in text
+    assert "Start-Process" in text
+
+
+def test_release_workflow_covers_asset_validation_and_smoke_steps():
+    text = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+
+    assert "release-assets" in text
+    assert "SHA256SUMS.txt" in text
+    assert "期望 5 个发布产物" in text
+    assert "校验本地发布资产" in text
+    assert "发布并校验线上资产" in text
+
+
+def test_batch_scripts_stay_gbk_crlf():
+    for path in (RUN_BAT, BUILD_BAT):
+        _read_bat(path)
+
+
+def test_launchers_require_python_312_and_prefer_project_venv():
+    run = _read_bat(RUN_BAT)
+    build = _read_bat(BUILD_BAT)
+
+    for text in (run, build):
+        assert "sys.version_info >= (3, 12)" in text
+        assert "Python 3.9" not in text
+        assert ".venv\\Scripts\\python.exe" in text
+        assert "VIRTUAL_ENV" in text
+        assert 'pip install -e "%ROOT%"' in text
+    assert "pip install --upgrade pyinstaller" not in build
+    assert "pyinstaller==6.22.3" in build
+    assert "本文件必须保存为 UTF-8" not in build
+    assert "GBK(cp936)" in build
+
+
+def test_batch_launchers_default_to_not_auto_installing():
+    run = _read_bat(RUN_BAT)
+    build = _read_bat(BUILD_BAT)
+
+    assert "--install-deps" in run
+    assert "--install-deps" in build
+    assert "--no-install" in build
+    assert "UTS_NO_AUTO_INSTALL=1" in build
+    assert "UTS_AUTO_INSTALL=1" in build
+    # 旧的“缺依赖就询问/直接 pip 安装”的说明不应再残留
+    assert "缺失时询问后自动从网络安装" not in run
+    assert "缺失时询问是否安装" not in build
+    assert "缺少 PyInstaller，是否现在安装" not in build

@@ -25,8 +25,9 @@ rem  设计要点：
 rem    1. 脚本可以放在任意位置：会从自身所在目录开始向上查找项目根目录
 rem       （判断依据是同时存在 pyproject.toml 与 universal_table_splitter\__main__.py），
 rem       因此脚本里不写任何绝对路径，也不依赖调用者当前所在目录；
-rem    2. 解释器优先顺序：项目虚拟环境 .venv - py 启动器 - PATH 中的 python；
-rem    3. 启动前校验 Python 版本与运行时依赖，缺失时询问后自动从网络安装；
+rem    2. 解释器优先顺序：项目虚拟环境 .venv - 当前激活的虚拟环境 VIRTUAL_ENV - py 启动器 - PATH 中的 python；
+rem    3. 启动前校验 Python 版本与运行时依赖；默认只提示安装命令、不自动联网，
+rem       需要自动安装时传 --install-deps 或设 UTS_AUTO_INSTALL=1（UTS_NO_AUTO_INSTALL=1 优先）；
 rem    4. 关键步骤写入日志，日志与程序自身日志放在同一目录，不会向项目里丢文件；
 rem    5. 把 .csv 等文件直接拖到本脚本图标上，即可触发命令行切分。
 rem ============================================================================
@@ -57,6 +58,7 @@ rem  第一步：解析参数
 rem  本脚本的开关与程序参数共用一个命令行，遇到「--」之后不再解析
 rem ============================================================================
 set "DRY_RUN="
+set "ALLOW_INSTALL="
 set "VERBOSE="
 set "APP_ARGS="
 set "PASSTHRU="
@@ -66,6 +68,7 @@ if "%~1"=="" goto :args_done
 if defined PASSTHRU goto :collect_arg
 if /i "%~1"=="--" ( set "PASSTHRU=1" & shift & goto :parse_args )
 if /i "%~1"=="--dry-run" ( set "DRY_RUN=1" & shift & goto :parse_args )
+if /i "%~1"=="--install-deps" ( set "ALLOW_INSTALL=1" & shift & goto :parse_args )
 if /i "%~1"=="-v" ( set "VERBOSE=1" & shift & goto :parse_args )
 if /i "%~1"=="--verbose" ( set "VERBOSE=1" & shift & goto :parse_args )
 if /i "%~1"=="-h" goto :usage
@@ -101,6 +104,7 @@ set "PYEXE="
 set "PYVER="
 
 if exist "%ROOT%\.venv\Scripts\python.exe" set "PYEXE=%ROOT%\.venv\Scripts\python.exe"
+if not defined PYEXE if defined VIRTUAL_ENV if exist "%VIRTUAL_ENV%\Scripts\python.exe" set "PYEXE=%VIRTUAL_ENV%\Scripts\python.exe"
 if not defined PYEXE (
     where py >nul 2>nul
     if not errorlevel 1 (
@@ -118,17 +122,24 @@ call :log "Python 解释器：%PYEXE% %PYVER%"
 rem ============================================================================
 rem  第四步：环境校验
 rem ============================================================================
-"%PYEXE%" %PYVER% -c "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)" >nul 2>nul
+"%PYEXE%" %PYVER% -c "import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)" >nul 2>nul
 if errorlevel 1 goto :err_python_version
 
-rem 运行时依赖自检：缺什么就问你要不要从网络装（设 UTS_NO_AUTO_INSTALL=1 可关闭）
+if defined DRY_RUN goto :skip_dependency_checks
+
+set "ENSURE_ARGS="
+if defined ALLOW_INSTALL set "ENSURE_ARGS=--install"
+
+rem 运行时依赖自检：默认只校验并提示安装命令，不自动联网；UTS_NO_AUTO_INSTALL=1 优先
 rem 依赖清单来自 universal_table_splitter\core\deps.py，与应用内提示同源
-"%PYEXE%" %PYVER% "%ROOT%\packaging\ensure_deps.py"
+"%PYEXE%" %PYVER% "%ROOT%\packaging\ensure_deps.py" %ENSURE_ARGS%
 if errorlevel 1 goto :err_missing_deps
 
 rem 启动前先做一次导入自检：窗口程序启动失败时也能在控制台看到原因
 "%PYEXE%" %PYVER% -c "import universal_table_splitter.ui.app" >nul 2>nul
 if errorlevel 1 goto :err_import_failed
+
+:skip_dependency_checks
 
 rem ============================================================================
 rem  第五步：启动
@@ -137,7 +148,7 @@ if defined APP_ARGS goto :run_cli
 goto :run_gui
 
 :run_gui
-rem 找一个"无控制台"的解释器：pyw / pythonw / 虚拟环境里的 pythonw.exe
+rem 找一个"无控制台"的解释器：与选中的解释器同目录的 pythonw.exe；py 启动器用 pyw
 rem 找不到就退回普通解释器，功能不受影响，只是会多一个控制台窗口
 set "PYW="
 if /i "%PYEXE%"=="py" (
@@ -148,7 +159,11 @@ if /i "%PYEXE%"=="python" (
     where pythonw >nul 2>nul
     if not errorlevel 1 set "PYW=pythonw"
 )
-if exist "%ROOT%\.venv\Scripts\pythonw.exe" set "PYW=%ROOT%\.venv\Scripts\pythonw.exe"
+if not defined PYW (
+    if /i not "%PYEXE%"=="py" if /i not "%PYEXE%"=="python" (
+        for %%I in ("%PYEXE%") do if exist "%%~dpIpythonw.exe" set "PYW=%%~dpIpythonw.exe"
+    )
+)
 
 if defined DRY_RUN (
     if defined PYW (call :log "解析结果：模式=图形界面，解释器=%PYW%") else (call :log "解析结果：模式=图形界面，解释器=%PYEXE% %PYVER%")
@@ -237,10 +252,11 @@ echo   run.bat -- --help                  查看程序自身的命令行参数
 echo.
 echo 脚本开关：
 echo   --dry-run      只显示解析到的项目根目录与将要执行的动作，不真正启动
+echo   --install-deps 缺少依赖时按 pyproject 版本约束自动 pip 安装（默认只提示，不联网）
 echo   -v, --verbose  保留参数，关键步骤本身都会记录日志
 echo   -h, --help     显示本帮助
 echo.
-echo 解释器优先级：项目 .venv - py 启动器 - PATH 中的 python
+echo 解释器优先级：项目 .venv - 激活的 VIRTUAL_ENV - py 启动器 - PATH 中的 python
 echo 日志文件：%LOG%
 echo.
 goto :end
@@ -258,14 +274,14 @@ endlocal & exit /b 2
 
 :err_no_python
 call :log "错误：未找到 Python 解释器"
-call :log "      请安装 Python 3.9 或更高版本，安装时勾选 Add python.exe to PATH"
+call :log "      请安装 Python 3.12 或更高版本，安装时勾选 Add python.exe to PATH"
 call :log "      下载地址：https://www.python.org/downloads/windows/"
 call :tail_log
 call :pause_if_interactive
 endlocal & exit /b 2
 
 :err_python_version
-call :log "错误：Python 版本过低，本项目需要 3.9 或更高版本"
+call :log "错误：Python 版本过低，本项目需要 3.12 或更高版本"
 call :log "      当前版本："
 "%PYEXE%" %PYVER% -c "import sys; print(sys.version)" 2>nul
 call :tail_log
@@ -274,8 +290,8 @@ endlocal & exit /b 2
 
 :err_missing_deps
 call :log "错误：缺少必需的运行时依赖，无法启动"
-call :log "      上面 ensure_deps 的输出已列出具体缺哪几个；手工安装："
-call :log "        %PYEXE% %PYVER% -m pip install -e %ROOT%"
+call :log "      上面 ensure_deps 的输出已列出具体缺哪几个；手工安装（在项目根目录执行）："
+echo         pip install -e "%ROOT%"
 call :log "      或者直接用打包好的 exe（自带全部依赖，目标机无需装 Python）："
 call :log "        packaging\build.bat"
 call :tail_log
