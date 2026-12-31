@@ -85,10 +85,13 @@
 - **依赖声明**：`pyproject.toml` 是唯一事实来源，字段带兼容上界；`pywin32` 加平台标记。
 - **导出格式**统一为 `csv / tsv / xlsx / json / html`，默认与输入同族。
 - **界面固定为深色主题**，不跟随系统深浅色设置，换来跨平台一致的观感；DPI 缩放交给 Qt 6。
-- **打包**：单文件 exe 约 87 MB——PySide6 是完整的 Qt 运行时。spec 里排除了
-  用不到的 Qt 大模块（QtWebEngine、Qt3D、QtQuick 等）以及可能被间接拉进来的
-  `tkinter` / `pandastable`，并且不对 PySide6 使用 `collect_all`
-  ——那会把整个 Qt 拖进来让产物翻倍。
+- **打包**：单文件 exe 实测 73,678,259 字节（约 70.3 MiB / 73.7 MB）——PySide6 是完整的 Qt 运行时。
+  spec 里排除了用不到的 Qt 模块的 Python 绑定（QtWebEngine、Qt3D、QtQuick 等）以及可能被间接
+  拉进来的 `tkinter` / `pandastable`，并且不对 PySide6 使用 `collect_all`
+  ——那会把整个 Qt 拖进来让产物翻倍。注意 excludes 只作用于 Python 绑定：PyInstaller hook
+  仍会沿 `qpdf.dll`、`qtvirtualkeyboardplugin.dll` 等插件依赖链带入 11 个 Qt 二进制
+  （含 `Qt6Quick.dll`、`Qt6Qml*.dll`、`Qt6Pdf.dll`，解压 41,080,680 字节 / 压缩 16,472,565 字节），
+  QtQuick 二进制仍在产物中。
 - **两个 `.bat` 使用 GBK(cp936) + CRLF，且脚本内不调用 `chcp`**：cmd.exe 按"当前控制台
   代码页"解码批处理文件，而 `goto` / `call` 按字节偏移跳转；在文件中途 `chcp` 会让先前
   算好的偏移与新解码方式错位，cmd 会从某一行中间继续解析。保持"文件编码 == 控制台代码页"

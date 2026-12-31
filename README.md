@@ -50,18 +50,15 @@
 ### 安装依赖
 
 ```bash
-# 方式一：从源码安装（推荐，同时提供 table-splitter 命令）
+ # 从源码安装（推荐，同时提供 table-splitter 命令）
 pip install -e .
-
-# 方式二：只要运行时依赖
-pip install -r requirements.txt
 
 # 可选：开发工具（pytest / ruff / pre-commit / pyinstaller）
 pip install -e ".[dev]"
 ```
 
 > 界面基于 **PySide6（Qt 6）**：统一深色主题、原生拖放、文件预览区与原生表格控件。
-> 代价是打包体积约 87 MB——PySide6 是完整的 Qt 运行时。
+ > 代价是打包体积约 70.3 MiB（73,678,259 字节 / 73.7 MB）——PySide6 是完整的 Qt 运行时。
 
 > **缺依赖会自动问你要不要装。** `run.bat`（源码启动）与 `packaging\build.bat`（打包）
 > 启动前都会跑一遍依赖自检（`packaging/ensure_deps.py`）：缺什么会列出来，问你是否现在
@@ -133,7 +130,7 @@ table-splitter huge.csv --clean-partial
 | `input` | 输入文件（CSV / TSV / Excel / JSON / JSONL） |
 | `-o, --output` | 输出目录，默认与输入文件同目录 |
 | `-n, --rows` | 每份行数，`1 – 1000000`，默认 `1000` |
-| `-d, --digits` | 编号位数，默认 `001`（即 3 位）；超出位数会自然增宽（`999` → `1000`） |
+| `-d, --digits` | 编号样例，默认 `001`（宽度取样例字符数，即 3 位；`003` 同为 3 位，传入 `3` 只有 1 位）；超出宽度会自然增宽（`999` → `1000`） |
 | `-f, --format` | 导出格式：`csv` / `tsv` / `xlsx` / `json` / `html`，默认与输入同族 |
 | `--sheet` | Excel 工作表名称 |
 | `--no-fidelity` | 关闭保真模式，允许 pandas 自动推断列类型 |
@@ -149,8 +146,9 @@ table-splitter huge.csv --clean-partial
 
 ### 关于「编号格式」
 
-界面上的「编号格式」输入的是**编号位数**，`001` 表示生成 `001`、`002`…`010`。
-它不是 Python 格式字符串，输入 `03d` 会被判为非法。
+界面上的「编号格式」与 `-d/--digits` 输入的是**编号样例**，宽度等于样例的字符数：
+`001` 或 `003` 都生成 `001`、`002`…`010`；传入 `3` 只生成 `1`、`2`…，编号超出宽度时会自然
+增宽（`999` → `1000`）。它不是 Python 格式字符串，输入 `03d` 会被判为非法。
 
 ### 关于「保真模式」
 
@@ -229,7 +227,6 @@ Universal_Table_Splitter/
 ├── run.bat                        # ★ 快速启动：自动定位项目根、校验环境、日志
 ├── splitter.py                    # 兼容入口（也是 PyInstaller 的入口脚本）
 ├── pyproject.toml                 # 项目元数据 + 依赖 + pytest/ruff 配置（唯一事实来源）
-├── requirements.txt               # 仅运行时依赖，便于 `pip install -r`
 ├── README.md  CHANGELOG.md  LICENSE
 ├── .github/workflows/release.yml  # ★ 自动打包 + 自动发布（仅 Windows，不跑测试）
 ├── .pre-commit-config.yaml        # 提交前 ruff 检查与格式化
@@ -243,7 +240,7 @@ Universal_Table_Splitter/
 ├── universal_table_splitter/      # 源码（见上文「架构」）
 └── tests/
     ├── data/README.md             # 大体积测试数据说明（数据本身不进版本库）
-    └── test_*.py                  # 12 个测试文件
+    └── test_*.py                  # 16 个测试文件
 ```
 
 ## 参与开发
@@ -265,9 +262,9 @@ Universal_Table_Splitter/
 ## 开发
 
 ```bash
-pip install -e ".[dev]"          # 或 pip install -r requirements.txt
+pip install -e ".[dev]"
 
-pytest                           # 211 个用例，约 15 秒
+pytest                           # 333 个快速用例（默认跳过 slow）
 pytest -m slow                   # 另需 tests/data/danbooru_art_full.csv
 pytest --cov=universal_table_splitter
 
@@ -296,15 +293,15 @@ pre-commit install               # 提交前自动跑上面的检查
 | 用例 | 防护的缺陷 |
 | --- | --- |
 | `test_cancel_after_first_chunk_stops_writing` | 「取消」实际上不生效 |
-| `test_start_operation_rejects_concurrent_worker` | 取消后再次点击会并发写同一批文件 |
+| `test_start_is_ignored_while_busy` | 运行中再次点击会并发写同一批文件 |
 | `test_xls_export_is_gone` | `.xls` 导出必然失败 |
-| `test_windows_backslashes_are_not_escaped` | 拖放路径里的空格与反斜杠被破坏 |
+| `test_path_is_stripped` | Windows 路径里的反斜杠与首尾空白被破坏 |
 | `test_gbk_file_is_readable` | GBK 中文 CSV 直接报错 |
 | `test_csv_is_written_with_bom` | 中文 CSV 在 Excel 中乱码 |
 | `test_fidelity_keeps_leading_zeros` | 前导零/长数字静默失真 |
 | `test_multi_sheet_selection` | 多 sheet 只读第一个 |
 | `test_atomic_write_leaves_no_temp_file_on_failure` | 失败留下残渣文件 |
-| `test_language_switch_keeps_live_progress_text` | 运行中切换语言丢失进度 |
+| `test_language_switch_keeps_result_summary` | 切换语言把已完成的结果摘要冲掉 |
 | `test_all_keys_referenced_in_code_exist` | 错误文案中英混杂 |
 
 ---
@@ -330,7 +327,7 @@ packaging\build.bat -h                     :: 查看全部选项
 - **打包前强制校验依赖完整性**：缺任何一项运行时依赖都会中止构建并列出缺什么。
   这一步挡的是"在缺依赖的机器上打出一个悄悄少了功能的 exe"。缺依赖时会先问你要不要
   联网装上（`--no-install` 可关掉）；
-- 首次打包约 3–6 分钟，体积约 **87 MB**（PySide6 与 pandas 各占一大块）；
+- 首次打包约 3–6 分钟，体积约 **70.3 MiB（73,678,259 字节 / 73.7 MB）**（PySide6 与 pandas 各占一大块）；
 - 输出目录、临时目录、图标、exe 名称都可自定义；相对路径按**项目根目录**解析，
   双击运行也不会把产物丢到系统目录；
 - 完整构建输出实时打印并写入 `<输出目录>\build.log`；失败时脚本会打印日志尾部，
@@ -376,7 +373,7 @@ SHA256 校验和。所有作业都跑在 `windows-latest` 上，**不在 Ubuntu 
 - xlsx 写入速度受 openpyxl 限制，行数很多时建议导出 CSV/TSV；
 - `--escape-formulas` 会给单元格加前导 `'`，Excel 中会看到这个字符，属预期行为；
 - 界面是**固定深色主题**，不跟随系统深浅色设置（Qt 的 Fusion 风格 + 自定义 QSS 保证了跨平台一致）；
-- 打包体积约 87 MB——PySide6 是完整的 Qt 运行时。
+- 打包体积约 70.3 MiB（73,678,259 字节 / 73.7 MB）——PySide6 是完整的 Qt 运行时。
 
 ---
 
