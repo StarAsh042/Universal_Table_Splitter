@@ -20,6 +20,8 @@
 
 ### 变更
 
+- 读取层增加 `TableSource` 协议与取消令牌类型，`open_table` 返回该协议并补齐读源类型注解，
+  移除过时的 `type: ignore`；行为不变，`mypy --strict` 全包报错由 57 降至 28。
 - 依赖清单抽为纯字面量共享模块 `core/dependency_table.py`，`core.deps` 与
   `packaging/ensure_deps.py` 共用同一来源；`ensure_deps.py` 不再用 AST 解析源码。
 - Python 支持范围收口到 3.12–3.13（`requires-python >=3.12`）；新增 CI 工作流执行 `ruff` 与

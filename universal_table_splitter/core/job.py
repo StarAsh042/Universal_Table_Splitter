@@ -28,7 +28,7 @@ from ..config import (
 from ..errors import AppError, CanceledByUser, FileFormatError, OutputError, ValidationError
 from ..logging_setup import safe_log_path
 from .plan import build_output_name, chunk_count, format_suffix
-from .readers import ReadOptions, SourceInfo, is_supported, open_table
+from .readers import CancelToken, ReadOptions, SourceInfo, TableSource, is_supported, open_table
 from .writers import (
     EXPORT_FORMATS,
     ConflictPolicy,
@@ -112,7 +112,7 @@ class Preflight:
     file_count: int | None
     conflicts: tuple[Path, ...]
     source: SourceInfo
-    handle: object | None = None
+    handle: TableSource | None = None
     conflicts_known: bool = True
 
     @property
@@ -124,10 +124,9 @@ class Preflight:
         """释放仍在手中的数据源。"""
         if self.handle is None:
             return
-        handle, self.handle = self.handle, None
-        closer = getattr(handle, "close", None)
-        if callable(closer):
-            closer()
+        handle = self.handle
+        self.handle = None
+        handle.close()
 
 
 # --------------------------------------------------------------------------- 校验
@@ -216,7 +215,9 @@ def _scan_existing_outputs(job: SplitJob) -> tuple[Path, ...] | None:
     return tuple(path for _, path in found)
 
 
-def preflight(job: SplitJob, *, cancel=None, keep_open: bool = True) -> Preflight:
+def preflight(
+    job: SplitJob, *, cancel: CancelToken | None = None, keep_open: bool = True
+) -> Preflight:
     """打开数据源统计行数，并算出输出文件数量与已存在的同名文件。
 
     默认保留已打开的数据源（``keep_open=True``），交给 ``run_split`` 复用，
@@ -226,7 +227,7 @@ def preflight(job: SplitJob, *, cancel=None, keep_open: bool = True) -> Prefligh
     source = open_table(job.input_path, job.read_options, cancel)
     try:
         info: SourceInfo = source.info
-        total = info.total_rows
+        total: int | None = info.total_rows
         conflicts: tuple[Path, ...] = ()
         file_count: int | None = None
         conflicts_known = True
@@ -251,16 +252,19 @@ def preflight(job: SplitJob, *, cancel=None, keep_open: bool = True) -> Prefligh
     except BaseException:
         source.close()
         raise
-    if not keep_open:
+    handle: TableSource | None
+    if keep_open:
+        handle = source
+    else:
         source.close()
-        source = None  # type: ignore[assignment]
+        handle = None
     return Preflight(
         job=job,
         total_rows=total,
         file_count=file_count,
         conflicts=conflicts,
         source=info,
-        handle=source,
+        handle=handle,
         conflicts_known=conflicts_known,
     )
 
@@ -272,8 +276,8 @@ def run_split(
     job: SplitJob,
     *,
     on_progress: Callable[[ProgressEvent], None] | None = None,
-    cancel=None,
-    source=None,
+    cancel: CancelToken | None = None,
+    source: TableSource | None = None,
 ) -> SplitResult:
     """执行分割。
 
