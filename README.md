@@ -49,23 +49,33 @@
 
 ### 安装依赖
 
+推荐把依赖装进项目内 `.venv`（`run.bat` 与 `packaging\build.bat` 会优先使用它）：
+
+```bat
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install -e ".[dev]"
+```
+
+也可以直接用当前 Python 环境：
+
 ```bash
  # 从源码安装（推荐，同时提供 table-splitter 命令）
 pip install -e .
 
-# 可选：开发工具（pytest / ruff / pre-commit / pyinstaller）
+# 可选：开发工具（pytest / ruff / pre-commit / pyinstaller / build）
 pip install -e ".[dev]"
 ```
 
 > 界面基于 **PySide6（Qt 6）**：统一深色主题、原生拖放、文件预览区与原生表格控件。
  > 代价是打包体积约 70.3 MiB（73,678,259 字节 / 73.7 MB）——PySide6 是完整的 Qt 运行时。
 
-> **缺依赖会自动问你要不要装。** `run.bat`（源码启动）与 `packaging\build.bat`（打包）
-> 启动前都会跑一遍依赖自检（`packaging/ensure_deps.py`）：缺什么会列出来，问你是否现在
-> 从 PyPI 安装，确认后自动装好再继续，不用手工敲 `pip install`。
+> **缺依赖默认不联网。** `run.bat`（源码启动）与 `packaging\build.bat`（打包）
+> 启动前都会跑一遍依赖自检（`packaging/ensure_deps.py`）：缺什么会列出来，并打印带
+> 版本约束的手工安装命令（含创建 `.venv` 的步骤），然后直接失败退出，**不会自动从 PyPI 安装**。
 >
-> 想跳过询问直接装用 `--no-ask`；反过来，CI 与 `build.bat --no-install` 会通过
-> 环境变量 `UTS_NO_AUTO_INSTALL=1` 关掉自动安装，保持"缺依赖就直接失败"——
+> 需要联网安装时显式加 `--install-deps`（或设置 `UTS_AUTO_INSTALL=1`）；
+> `build.bat --no-install` 与 `UTS_NO_AUTO_INSTALL=1` 强制禁用自动安装（优先于显式开关）。
+> CI 与发布流程按锁文件 `requirements-release.txt`（含哈希）安装，保持严格模式——
 > 这样 `pyproject.toml` 漏写依赖时能当场暴露，而不是被自动补装掩盖过去。
 
 > 各依赖都带兼容上界。`pandas` 2.x 已无法写出 `.xls`，因此本项目只支持**读取** `.xls`，
@@ -97,7 +107,7 @@ table-splitter-gui                 # 安装后可用
 
 ```bat
 run.bat 表格.csv -o 输出 -n 5000   :: 参数原样透传给命令行
-run.bat --dry-run                  :: 只显示解析到的根目录与将要执行的动作
+run.bat --dry-run                  :: 只显示解析结果；不检查依赖，干净克隆也能运行
 run.bat -- --help                  :: 「--」之后的内容交给程序解析
 ```
 
@@ -227,13 +237,14 @@ Universal_Table_Splitter/
 ├── run.bat                        # ★ 快速启动：自动定位项目根、校验环境、日志
 ├── splitter.py                    # 兼容入口（也是 PyInstaller 的入口脚本）
 ├── pyproject.toml                 # 项目元数据 + 依赖 + pytest/ruff 配置（唯一事实来源）
+├── requirements-release.in / .txt # 发布锁文件：构建/运行时依赖固定版本 + sha256 哈希
 ├── README.md  CHANGELOG.md  LICENSE
 ├── .github/workflows/
 │   ├── ci.yml                     # PR/push：ruff + Python 3.12/3.13 快速测试
 │   └── release.yml                # ★ 自动打包 + 自动发布（仅 Windows，不跑测试）
 ├── .pre-commit-config.yaml        # 提交前 ruff 检查与格式化
 ├── docs/
-│   ├── RELEASE.md                 # ★ 发布流程 + GitHub 侧配置清单（Splitter 令牌/权限）
+│   ├── RELEASE.md                 # ★ 发布流程 + GitHub 侧配置清单（令牌/权限/锁文件）
 │   └── screenshot.png             # 界面预览（打包版实拍）
 ├── packaging/
 │   ├── build.bat                  # ★ 打包脚本：单文件 exe，支持 -o 输出目录 / -i 图标
@@ -318,7 +329,7 @@ packaging\build.bat -o D:\发布             :: 自定义输出目录
 packaging\build.bat -i assets\app.ico      :: 指定图标
 packaging\build.bat -n 表格分割器           :: 指定 exe 名称
 packaging\build.bat --no-clean             :: 复用构建缓存，重打包更快
-packaging\build.bat --dry-run              :: 只看将要执行什么，不真正打包
+packaging\build.bat --dry-run              :: 只看将要执行什么，不真正打包（不检查依赖）
 packaging\build.bat -h                     :: 查看全部选项
 ```
 
@@ -327,15 +338,17 @@ packaging\build.bat -h                     :: 查看全部选项
 - **单个 exe**，已内置 Python 与全部依赖（pandas / openpyxl / PySide6 等），
   可直接拷到没装 Python 的 Windows 机器运行；exe 的属性里带版本号（与标题栏同源）；
 - **打包前强制校验依赖完整性**：缺任何一项运行时依赖都会中止构建并列出缺什么。
-  这一步挡的是"在缺依赖的机器上打出一个悄悄少了功能的 exe"。缺依赖时会先问你要不要
-  联网装上（`--no-install` 可关掉）；
+  这一步挡的是"在缺依赖的机器上打出一个悄悄少了功能的 exe"。默认不自动联网安装，
+  需要时加 `--install-deps`（或 `UTS_AUTO_INSTALL=1`）；`--no-install` 强制禁用；
+  PyInstaller 固定为 `6.22.3`；
 - 首次打包约 3–6 分钟，体积约 **70.3 MiB（73,678,259 字节 / 73.7 MB）**（PySide6 与 pandas 各占一大块）；
 - 输出目录、临时目录、图标、exe 名称都可自定义；相对路径按**项目根目录**解析，
   双击运行也不会把产物丢到系统目录；
 - 完整构建输出实时打印并写入 `<输出目录>\build.log`；失败时脚本会打印日志尾部，
   并区分「包未安装」「图标缺失」「构建失败」「产物未生成」等原因；
-- 打包前自动检查 Python 版本、运行时依赖与 PyInstaller，缺失时询问是否安装
-  （`--no-install` 可关闭询问）。
+- 打包前自动检查 Python 版本（>=3.12）、运行时依赖与 PyInstaller；缺失时默认不联网安装，
+  打印带版本约束的手工安装命令。显式加 `--install-deps`（或 `UTS_AUTO_INSTALL=1`）才允许
+  自动安装，`--no-install`（或 `UTS_NO_AUTO_INSTALL=1`）强制禁用；PyInstaller 固定 `6.22.3`。
 
 > 也可以直接使用 spec：`pyinstaller packaging/table_splitter.spec`。
 > 由于 PyInstaller 在读入 `.spec` 后会忽略 `--icon`/`--name` 等命令行选项，
@@ -360,10 +373,12 @@ Actions 会自动：打包 Windows 单文件 exe → 构建 wheel/sdist → 创�
 SHA256 校验和。所有作业都跑在 `windows-latest` 上，**不在 Ubuntu 上打包、不产出任何 Linux 制品**。
 标签与 `__version__` 不一致时会直接失败并提示，避免版本错配。
 
-发布使用仓库 Secret **`Splitter`**（`${{ secrets.Splitter }}`）作为令牌，未配置时自动回退到
-内置 `GITHUB_TOKEN`，日志里会打印实际使用的来源。也可以在 `Actions → Release → Run workflow`
-手动触发（在分支上触发只产出构建物、不建 Release）。首次使用前建议先配好该 Secret，
-完整清单见 [docs/RELEASE.md](docs/RELEASE.md)。
+发布优先使用最小权限的内置 `GITHUB_TOKEN`；若它无法创建/更新 Release，则自动回退到
+仓库 Secret **`Splitter`**（`${{ secrets.Splitter }}`），日志里会打印实际使用的令牌来源。
+构建依赖与 PyInstaller / build 工具按 `requirements-release.txt` 哈希锁安装；exe 在发布前会做
+`--version` 与 offscreen GUI 启动冒烟，发布后下载线上附件重算 SHA256 校验。
+也可以在 `Actions → Release → Run workflow` 手动触发（在分支上触发只产出构建物、不建 Release）；
+已存在的 Release 重跑时只补传缺失附件，不覆盖已有附件。完整清单见 [docs/RELEASE.md](docs/RELEASE.md)。
 
 ---
 

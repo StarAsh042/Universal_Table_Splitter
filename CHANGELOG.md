@@ -3,6 +3,38 @@
 本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 结构，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 修复
+
+- 修复公式转义判定（`is_string_dtype`），避免部分 dtype 或新版 pandas 下静默跳过转义；
+  `--escape-formulas` 仍保持显式开启。
+- 失败或取消后只清理本次新建的部分输出文件，不删除用户已有文件。
+- `.xlsm` 纳入输入支持（输出不保留 VBA 宏）；工作表列表同样校验解压比；读取异常统一翻译；
+  `list_sheets` 等路径确保资源关闭。
+- 总行数未知时扫描输出命名冲突并要求确认，进度显示不再把未知总数当作 0。
+- CLI 修复窄控制台编码崩溃、`--lang` 解析、`--clean-partial`/`--quiet` 帮助与未知总数提示。
+- GUI 修复关闭窗口阻塞、预览取消、文件选择器本地化、输入/输出路径 `~` 展开与部分输出清理。
+- 清理死代码；settings 增加范围校验；日志路径脱敏；`csv.Error` 映射为 `AppError`；
+  打包 spec 临时文件改为唯一名并显式关闭 UPX。
+
+### 变更
+
+- Python 支持范围收口到 3.12–3.13（`requires-python >=3.12`）；新增 CI 工作流执行 `ruff` 与
+  Windows 上 Python 3.12/3.13 快速测试。
+- 发布工作流 actions 固定到 40 位提交 SHA；依赖按带哈希的 `requirements-release.txt` 安装；
+  发布前冒烟启动 exe，发布后下载线上资产重算 SHA256；已有 Release 只补传缺失附件（不再覆盖），
+  创建 Release 使用 `--verify-tag`；默认最小权限 `GITHUB_TOKEN`，失败时回退 Secret `Splitter`。
+- `run.bat` 与 `packaging/build.bat` 默认不自动联网安装依赖，优先项目 `.venv` 并强制 Python >=3.12；
+  显式 `--install-deps` 或 `UTS_AUTO_INSTALL=1` 才安装，`--no-install`/`UTS_NO_AUTO_INSTALL=1` 强制禁用；
+  PyInstaller 固定 `6.22.3`。
+- 移除 `requirements.txt`，`pyproject.toml` 成为唯一依赖来源；开发依赖 ruff 固定 `0.17.8` 并与 pre-commit 对齐。
+- 文档更正打包体积（73,678,259 字节 / 约 70.3 MiB）、测试数量与 `-d` 编号样例说明。
+
+### 已知限制
+
+- pandas 3.x 兼容迁移暂缓，继续约束 `pandas>=2.0.3,<3.0`（跟踪于 issue #6）。
+
 ## [1.0.0] - 2026-10-10
 
 通用表格分割器首个版本：把一份大表格按行数切成若干小文件。
