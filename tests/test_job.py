@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import errno
 import threading
 from dataclasses import replace
@@ -212,6 +213,34 @@ def test_failure_carries_created_and_overwritten_files_separately(monkeypatch, b
     assert cleanup_files(error.partial_files) == 1
     assert not (out_dir / "artists_002.csv").exists()
     assert stale.exists() and len(pd.read_csv(stale, dtype=str)) == 3
+
+
+def test_csv_error_is_translated_and_tracks_partial_files(basic_csv, out_dir):
+    """底层 csv.Error 必须翻译为带部分文件信息的 AppError，而不是裸异常。"""
+
+    class _CsvErrorSource:
+        def __init__(self):
+            self.info = SimpleNamespace(total_rows=10, encoding="utf-8", sheet=None, streaming=True)
+            self.closed = False
+
+        def iter_chunks(self, size, cancel=None):
+            yield pd.DataFrame({"id": ["001", "002"], "artist": ["a", "b"]})
+            raise csv.Error("field larger than field limit (131072)")
+
+        def close(self):
+            self.closed = True
+
+    source = _CsvErrorSource()
+    job = make_job(basic_csv, out_dir, chunk_size=3)
+    with pytest.raises(AppError) as excinfo:
+        run_split(job, source=source)
+
+    error = excinfo.value
+    assert error.key == "err.read_failed"
+    assert "field larger" in error.ctx["message"]
+    assert error.partial_files == (out_dir / "artists_001.csv",)
+    assert (out_dir / "artists_001.csv").exists()
+    assert source.closed is True
 
 
 def test_success_tracks_created_files_excluding_overwritten(basic_csv, out_dir):

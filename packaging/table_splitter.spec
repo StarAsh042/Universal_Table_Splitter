@@ -140,7 +140,10 @@ def write_version_resource(version: str) -> Path:
   ]
 )
 """
-    target = Path(tempfile.gettempdir()) / "uts_version_info.txt"
+    # 每次构建使用唯一临时文件，避免并发构建互相覆盖同一个固定文件名
+    fd, name = tempfile.mkstemp(prefix="uts_version_info_", suffix=".txt")
+    os.close(fd)
+    target = Path(name)
     # 带 BOM 写出：PyInstaller 读取时会优先识别 BOM，中文才不会乱码
     target.write_text(content, encoding="utf-8-sig")
     return target
@@ -247,7 +250,8 @@ exe = EXE(  # noqa: F821
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    # 默认禁用 UPX：构建机无需安装 UPX，也避免压缩带来的杀软误报与不可复现产物
+    upx=False,
     upx_exclude=[],
     runtime_tmpdir=None,
     console=False,  # 窗口程序，不弹黑框

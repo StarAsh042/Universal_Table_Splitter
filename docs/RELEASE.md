@@ -140,6 +140,9 @@ packaging\build.bat -i assets\app.ico -n 表格分割器
 python -m build                     # 本地打 wheel / sdist
 ```
 
+> 打包配置显式设置 `upx=False`：不要求构建机安装 UPX，避免压缩导致的杀软误报与不可复现产物。
+> 如确需启用 UPX，应单独评估并在发布说明中记录。
+
 ---
 
 ## 5. 常见问题

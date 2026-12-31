@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
@@ -18,8 +19,29 @@ from .config import (
     DEFAULT_EXPORT_FORMAT,
     DEFAULT_LANG,
     DEFAULT_NUM_FORMAT,
+    MAX_CHUNK_SIZE,
+    MAX_NUM_DIGITS,
+    MIN_CHUNK_SIZE,
+    MIN_NUM_DIGITS,
     WINDOW_GEOMETRY,
+    WINDOW_MIN_HEIGHT,
+    WINDOW_MIN_WIDTH,
 )
+
+_GEOMETRY_PATTERN = re.compile(r"^(\d+)x(\d+)(?:([+-]\d+)([+-]\d+))?$")
+
+
+def parse_geometry(raw: str) -> tuple[int, int, int | None, int | None] | None:
+    """解析 ``WxH[+X+Y]``；格式非法或小于最小窗口尺寸时返回 ``None``。"""
+    match = _GEOMETRY_PATTERN.match(raw)
+    if match is None:
+        return None
+    width, height = int(match.group(1)), int(match.group(2))
+    if width < WINDOW_MIN_WIDTH or height < WINDOW_MIN_HEIGHT:
+        return None
+    x = int(match.group(3)) if match.group(3) is not None else None
+    y = int(match.group(4)) if match.group(4) is not None else None
+    return width, height, x, y
 
 
 def _windows_appdata(env: str, fallback: str) -> Path:
@@ -82,9 +104,10 @@ class Settings:
             if field.name in raw:
                 kwargs[field.name] = _coerce(raw[field.name], getattr(defaults, field.name))
         try:
-            return cls(**kwargs)
+            loaded = cls(**kwargs)
         except TypeError:  # pragma: no cover - 理论上不会发生
             return defaults
+        return _validate(loaded, defaults)
 
     def save(self, path: Path | None = None) -> None:
         target = path or settings_path()
@@ -113,3 +136,30 @@ def _coerce(value: Any, default: Any) -> Any:
     if isinstance(default, str):
         return value if isinstance(value, str) else default
     return default
+
+
+def _validate(settings: Settings, defaults: Settings) -> Settings:
+    """把数值夹到有效范围，非法枚举/几何回退默认值。"""
+    if settings.chunk_size < MIN_CHUNK_SIZE:
+        settings.chunk_size = MIN_CHUNK_SIZE
+    elif settings.chunk_size > MAX_CHUNK_SIZE:
+        settings.chunk_size = MAX_CHUNK_SIZE
+
+    raw_format = settings.num_format
+    if len(raw_format) < MIN_NUM_DIGITS or not (raw_format.isascii() and raw_format.isdigit()):
+        settings.num_format = defaults.num_format
+    elif len(raw_format) > MAX_NUM_DIGITS:
+        settings.num_format = raw_format[:MAX_NUM_DIGITS]
+
+    from .i18n import SUPPORTED_LANGS
+
+    if settings.lang not in SUPPORTED_LANGS:
+        settings.lang = defaults.lang
+
+    from .core.writers import export_formats
+
+    if settings.export_format not in export_formats():
+        settings.export_format = defaults.export_format
+    if parse_geometry(settings.geometry) is None:
+        settings.geometry = defaults.geometry
+    return settings

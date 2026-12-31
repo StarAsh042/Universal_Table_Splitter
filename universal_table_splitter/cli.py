@@ -135,7 +135,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     cancel = threading.Event()
 
-    def _on_sigint(signum, frame):  # pragma: no cover - 依赖真实信号
+    def _on_sigint(_signum, frame):  # pragma: no cover - 依赖真实信号
         print("", file=sys.stderr)
         cancel.set()
 
