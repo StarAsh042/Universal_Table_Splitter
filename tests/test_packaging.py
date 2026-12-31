@@ -307,16 +307,16 @@ def test_spec_delegates_the_dependency_check_to_ensure_deps():
 
 
 def test_ensure_deps_reads_the_apps_own_dependency_registry():
-    """清单必须来自 ``core/deps.py``，不能另写一份——否则两处迟早对不上。
+    """清单必须来自共享的 ``core/dependency_table.py``，不能另写一份。
 
-    注意它是**读源码**而不是 import：``core/__init__.py`` 会连带导入 pandas，
-    真去 import 会在"没装 pandas 的机器"上当场崩掉（那正是它要处理的场景）。
-    解析结果与真实对象的一致性由 tests/test_ensure_deps.py 的对照用例保证。
+    注意它是**按文件路径加载**而不是 import 项目包：``core/__init__.py`` 会连带
+    导入 pandas，真去 import 会在"没装 pandas 的机器"上当场崩掉（那正是它要处理的
+    场景）。加载结果与真实对象的一致性由 tests/test_ensure_deps.py 的对照用例保证。
     """
     source = (PROJECT_ROOT / "packaging" / "ensure_deps.py").read_text(encoding="utf-8")
 
     assert "REGISTRY_SOURCE" in source
-    assert "core" in source and "deps.py" in source
+    assert "core" in source and "dependency_table.py" in source
 
 
 # --------------------------------------------------------- 发布工作流与启动脚本

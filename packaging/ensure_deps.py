@@ -9,8 +9,8 @@
 
 行为约定
 --------
-- 依赖清单**从 ``core/deps.py`` 的源码解析**，不 import 那个模块（原因见
-  ``read_registry`` 的文档）；内容仍与应用内"缺少可选依赖"提示同源，不另写一份；
+- 依赖清单**按文件路径加载** ``core/dependency_table.py`` 纯字面量模块，不 import
+  项目包（原因见 ``read_registry`` 的文档）；内容仍与应用内"缺少可选依赖"提示同源；
 - **默认不自动联网安装**：缺失时打印带版本约束的显式安装命令、推荐优先使用项目
   ``.venv``，并返回失败；
 - 只有显式 opt-in 才允许自动安装：命令行 ``--install`` / ``--no-ask`` 或环境变量
@@ -31,7 +31,6 @@
 from __future__ import annotations
 
 import argparse
-import ast
 import importlib
 import importlib.util
 import os
@@ -40,12 +39,11 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
-from typing import NamedTuple
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
-#: 依赖清单的唯一事实来源
-REGISTRY_SOURCE = PROJECT_ROOT / "universal_table_splitter" / "core" / "deps.py"
+#: 依赖清单的唯一事实来源（纯字面量模块，无相对 import，可按路径独立加载）
+REGISTRY_SOURCE = PROJECT_ROOT / "universal_table_splitter" / "core" / "dependency_table.py"
 
 #: 依赖版本约束的唯一事实来源
 PYPROJECT_SOURCE = PROJECT_ROOT / "pyproject.toml"
@@ -62,11 +60,21 @@ _TRUTHY = {"1", "true", "yes", "on"}
 _REQUIREMENT_NAME = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 
 
-class Dependency(NamedTuple):
-    """一条依赖：``module`` 是 import 名，``package`` 是 pip 包名（两者常不一致）。"""
+def _load_dependency_table():
+    """按文件路径加载共享依赖表，避免触发项目包的导入链。"""
+    spec = importlib.util.spec_from_file_location("_uts_dependency_table", REGISTRY_SOURCE)
+    if spec is None or spec.loader is None:  # pragma: no cover - 文件一定存在
+        raise SystemExit("[ensure_deps] FATAL 无法加载 core/dependency_table.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
 
-    module: str
-    package: str
+
+_DEPENDENCY_TABLE = _load_dependency_table()
+#: 与 ``core.deps`` 共用同一个模块里的类型与探测函数
+Dependency = _DEPENDENCY_TABLE.Dependency
+is_available = _DEPENDENCY_TABLE.is_available
 
 
 def _env_truthy(name: str) -> bool:
@@ -119,48 +127,6 @@ def _venv_python() -> Path:
     return PROJECT_ROOT / ".venv" / "bin" / "python"
 
 
-def _registry_literal(tree: ast.Module) -> ast.expr | None:
-    """找出 ``DEPENDENCIES`` 被赋值成的那个表达式。
-
-    两种写法都要认：``DEPENDENCIES = (...)``（``ast.Assign``）和
-    ``DEPENDENCIES: tuple[Dependency, ...] = (...)``（``ast.AnnAssign``）。
-    本项目用的是后者——只认 ``Assign`` 会直接漏掉。
-    """
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assign):
-            if any(getattr(target, "id", "") == "DEPENDENCIES" for target in node.targets):
-                return node.value
-        elif isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == "DEPENDENCIES":
-            return node.value
-    return None
-
-
-def _parse_registry(source: str) -> tuple[Dependency, ...]:
-    """从 ``core/deps.py`` 的源码里取出 ``DEPENDENCIES`` 元组。
-
-    只认字面量写法（``Dependency("pandas", "pandas", "dep.pandas", required=True)``），
-    这是该文件的既有风格；换成动态构造会在这里直接报错，而不是悄悄漏检。
-    """
-    value = _registry_literal(ast.parse(source))
-    if value is None:
-        raise SystemExit("[ensure_deps] FATAL 无法从 core/deps.py 解析出 DEPENDENCIES")
-    if not isinstance(value, ast.Tuple):
-        raise SystemExit(
-            "[ensure_deps] FATAL core/deps.py 里的 DEPENDENCIES 不是字面量元组，无法解析"
-        )
-
-    entries: list[Dependency] = []
-    for element in value.elts:
-        if not isinstance(element, ast.Call) or len(element.args) < 2:
-            raise SystemExit(
-                "[ensure_deps] FATAL core/deps.py 里的 DEPENDENCIES 不是字面量写法，无法解析"
-            )
-        module = ast.literal_eval(element.args[0])
-        package = ast.literal_eval(element.args[1])
-        entries.append(Dependency(module, package))
-    return tuple(entries)
-
-
 def read_registry() -> tuple[Dependency, ...]:
     """读取依赖清单。
 
@@ -168,17 +134,10 @@ def read_registry() -> tuple[Dependency, ...]:
     会连带导入 ``job``，而 ``job`` 又 ``import pandas``——"机器上没装 pandas"
     恰恰是本脚本要处理的场景，真去 import 会当场 ModuleNotFoundError，
     形成"为了修缺依赖而必须先有依赖"的死锁（实测在干净 venv 里必现）。
-    读源码文本则完全没有导入副作用。
+    因此按文件路径加载无相对 import 的 ``core/dependency_table.py``，
+    与 ``core.deps`` 读取同一份字面量表，完全没有导入项目包的副作用。
     """
-    return _parse_registry(REGISTRY_SOURCE.read_text(encoding="utf-8"))
-
-
-def is_available(module: str) -> bool:
-    """不执行导入即可判断模块是否可用。"""
-    try:
-        return importlib.util.find_spec(module) is not None
-    except (ImportError, ValueError):  # 父包缺失等异常情况
-        return False
+    return _DEPENDENCY_TABLE.DEPENDENCIES
 
 
 def find_missing(skip: tuple[str, ...] = ()) -> tuple[Dependency, ...]:

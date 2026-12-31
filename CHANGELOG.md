@@ -20,6 +20,8 @@
 
 ### 变更
 
+- 依赖清单抽为纯字面量共享模块 `core/dependency_table.py`，`core.deps` 与
+  `packaging/ensure_deps.py` 共用同一来源；`ensure_deps.py` 不再用 AST 解析源码。
 - Python 支持范围收口到 3.12–3.13（`requires-python >=3.12`）；新增 CI 工作流执行 `ruff` 与
   Windows 上 Python 3.12/3.13 快速测试。
 - 发布工作流 actions 固定到 40 位提交 SHA；依赖按带哈希的 `requirements-release.txt` 安装；
