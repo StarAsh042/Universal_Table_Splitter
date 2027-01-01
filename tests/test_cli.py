@@ -11,6 +11,10 @@ import pandas as pd
 import pytest
 
 from universal_table_splitter import cli
+from universal_table_splitter.core import job as job_module
+from universal_table_splitter.core.job import SplitResult
+from universal_table_splitter.errors import AppError, CanceledByUser
+from universal_table_splitter.i18n import tr
 from universal_table_splitter.settings import Settings
 
 from .conftest import ROW_COUNT
@@ -116,6 +120,16 @@ def test_empty_table_returns_code_2(tmp_path, out_dir, capsys):
     assert capsys.readouterr().err.strip()
 
 
+def test_oversized_csv_field_returns_code_2(tmp_path, out_dir, capsys):
+    source = tmp_path / "huge.csv"
+    source.write_text("id,note\n001," + "x" * 200_000 + "\n", encoding="utf-8")
+
+    code = cli.main([str(source), "-o", str(out_dir), "-n", "1", "--stream", "--lang", "en"])
+
+    assert code == 2
+    assert "field larger" in capsys.readouterr().err
+
+
 def test_gbk_input_is_supported(gbk_csv, out_dir):
     assert cli.main([str(gbk_csv), "-o", str(out_dir), "-n", "4", "-q"]) == 0
     frame = pd.read_csv(out_dir / "gbk_001.csv", dtype=str)
@@ -127,6 +141,74 @@ def test_multi_sheet_requires_explicit_choice(xlsx_multi, out_dir):
     cli.main([str(xlsx_multi), "-o", str(out_dir), "--sheet", "Second", "-n", "1000", "-q"])
     frame = pd.read_excel(out_dir / "multi_001.xlsx")
     assert frame["artist"].tolist() == ["second-sheet"]
+
+
+def test_unknown_total_workbook_completes(xlsx_unsized, out_dir, capsys):
+    code = cli.main([str(xlsx_unsized), "-o", str(out_dir), "-n", "4", "--lang", "en"])
+    assert code == 0
+    assert sorted(path.name for path in out_dir.glob("*.xlsx")) == [
+        "unsized_001.xlsx",
+        "unsized_002.xlsx",
+        "unsized_003.xlsx",
+    ]
+    captured = capsys.readouterr()
+    assert "Done" in captured.out
+    assert "planned" not in captured.err.lower()
+    assert tr("cli.unknown_total_warning", "en") in captured.err
+
+
+def test_unknown_total_unscanned_warns_before_overwrite(xlsx_unsized, out_dir, capsys, monkeypatch):
+    monkeypatch.setattr(job_module, "_scan_existing_outputs", lambda job: None)
+    assert cli.main([str(xlsx_unsized), "-o", str(out_dir), "-n", "4", "--lang", "en"]) == 0
+    err = capsys.readouterr().err
+    assert tr("cli.unknown_total_warning", "en") in err
+    assert tr("cli.conflicts_unknown_warning", "en") in err
+
+
+def test_quiet_suppresses_unknown_total_warnings(xlsx_unsized, out_dir, capsys, monkeypatch):
+    monkeypatch.setattr(job_module, "_scan_existing_outputs", lambda job: None)
+    assert cli.main([str(xlsx_unsized), "-o", str(out_dir), "-n", "4", "-q"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == ""
+
+
+def test_detect_lang_supports_equals_and_last_wins():
+    assert cli._detect_lang(["--lang=en"], "cn") == "en"
+    assert cli._detect_lang(["--lang", "en"], "cn") == "en"
+    assert cli._detect_lang(["--lang", "en", "--lang=cn"], "cn") == "cn"
+
+
+def test_help_follows_equals_lang_and_last_wins(capsys):
+    with pytest.raises(SystemExit) as info:
+        cli.main(["--lang", "cn", "--lang=en", "--help"])
+    assert info.value.code == 0
+    out = capsys.readouterr().out
+    assert "Universal Table Splitter" in out
+    assert "Delete files created in this run" in out
+    assert "Only print errors" in out
+    assert "通用表格分割器" not in out
+
+
+def test_help_explains_digits_sample(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["--help", "--lang", "cn"])
+    assert "3 表示 1 位" in capsys.readouterr().out
+
+
+def test_cli_help_survives_narrow_console_encoding():
+    result = subprocess.run(
+        [sys.executable, "-m", "universal_table_splitter", "--help", "--lang", "cn"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+        cwd=PROJECT_ROOT,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "UnicodeEncodeError" not in result.stderr
+    assert "usage:" in result.stdout.lower()
 
 
 def test_row_totals_match_source(basic_csv, out_dir):
@@ -162,7 +244,7 @@ def test_cli_survives_narrow_console_encoding(tmp_path):
     source.write_text("id,artist\n1,甲\n2,乙\n", encoding="utf-8")
     target = workspace / "输出"
 
-    result = subprocess.run(
+    result = subprocess.run(  # noqa: S603 - 固定解释器运行仓库内模块
         [
             sys.executable,
             "-m",
@@ -186,3 +268,52 @@ def test_cli_survives_narrow_console_encoding(tmp_path):
     assert result.returncode == 0, result.stderr
     assert "UnicodeEncodeError" not in result.stderr
     assert sorted(path.name for path in target.glob("*.csv")) == ["数据_001.csv", "数据_002.csv"]
+
+
+@pytest.mark.parametrize("clean", [True, False])
+def test_cancel_cleanup_only_removes_created_files(basic_csv, out_dir, capsys, monkeypatch, clean):
+    created = out_dir / "artists_001.csv"
+    existing = out_dir / "artists_002.csv"
+    created.write_text("partial", encoding="utf-8")
+    existing.write_text("keep", encoding="utf-8")
+    partial = SplitResult(
+        files=(created, existing),
+        rows=3,
+        elapsed_s=0.0,
+        canceled=True,
+        created_files=(created,),
+    )
+
+    def fake_run_split(*args, **kwargs):
+        raise CanceledByUser(partial)
+
+    monkeypatch.setattr(cli, "run_split", fake_run_split)
+    argv = [str(basic_csv), "-o", str(out_dir), "-n", "3", "--lang", "en"]
+    if clean:
+        argv.append("--clean-partial")
+    assert cli.main(argv) == 130
+    assert tr("cli.canceled", "en", count=2) in capsys.readouterr().err
+    assert created.exists() is (not clean)
+    assert existing.read_text(encoding="utf-8") == "keep"
+
+
+@pytest.mark.parametrize("clean", [True, False])
+def test_error_cleanup_only_removes_created_files(basic_csv, out_dir, monkeypatch, clean):
+    created = out_dir / "artists_001.csv"
+    existing = out_dir / "artists_002.csv"
+    created.write_text("partial", encoding="utf-8")
+    existing.write_text("keep", encoding="utf-8")
+
+    def fake_run_split(*args, **kwargs):
+        error = AppError("err.unexpected")
+        error.partial_files = (created,)
+        error.overwritten_files = (existing,)
+        raise error
+
+    monkeypatch.setattr(cli, "run_split", fake_run_split)
+    argv = [str(basic_csv), "-o", str(out_dir), "-n", "3", "--lang", "en"]
+    if clean:
+        argv.append("--clean-partial")
+    assert cli.main(argv) == 2
+    assert created.exists() is (not clean)
+    assert existing.read_text(encoding="utf-8") == "keep"

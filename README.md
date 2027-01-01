@@ -34,7 +34,7 @@
 - 🌙 **现代深色界面**（PySide6 / Qt，统一配色、圆角与内边距；高 DPI 自动缩放，无需配置）
 - 🔍 **文件预览**：选完文件立刻看到编码、总行数、列名与前 20 行，不用靠文件名猜选对没有
 - 🖱️ 原生拖放（Qt 自带能力，不需要额外依赖）
-- 🏷️ 标题栏显示版本号（如 `通用表格分割器 v1.0.0`），打包后的 exe 属性里也带同一版本号
+- 🏷️ 标题栏显示版本号（如 `通用表格分割器 v1.1.0`），打包后的 exe 属性里也带同一版本号
 - 💾 记住上次的行数/编号/格式/目录
 - 🔗 完成后给出摘要，并可一键打开输出目录
 
@@ -44,35 +44,42 @@
 
 ### 运行环境
 
-- Python **3.9 – 3.12**
+- Python **3.12 – 3.13**
 - 需要 PySide6（`pip` 会自动安装，无需单独配置）；Qt 6 自带高 DPI 缩放
 
 ### 安装依赖
 
+推荐把依赖装进项目内 `.venv`（`run.bat` 与 `packaging\build.bat` 会优先使用它）：
+
+```bat
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install -e ".[dev]"
+```
+
+也可以直接用当前 Python 环境：
+
 ```bash
-# 方式一：从源码安装（推荐，同时提供 table-splitter 命令）
+ # 从源码安装（推荐，同时提供 table-splitter 命令）
 pip install -e .
 
-# 方式二：只要运行时依赖
-pip install -r requirements.txt
-
-# 可选：开发工具（pytest / ruff / pre-commit / pyinstaller）
+# 可选：开发工具（pytest / ruff / pre-commit / pyinstaller / build）
 pip install -e ".[dev]"
 ```
 
 > 界面基于 **PySide6（Qt 6）**：统一深色主题、原生拖放、文件预览区与原生表格控件。
-> 代价是打包体积约 87 MB——PySide6 是完整的 Qt 运行时。
+ > 代价是打包体积约 70.3 MiB（73,678,259 字节 / 73.7 MB）——PySide6 是完整的 Qt 运行时。
 
-> **缺依赖会自动问你要不要装。** `run.bat`（源码启动）与 `packaging\build.bat`（打包）
-> 启动前都会跑一遍依赖自检（`packaging/ensure_deps.py`）：缺什么会列出来，问你是否现在
-> 从 PyPI 安装，确认后自动装好再继续，不用手工敲 `pip install`。
+> **缺依赖默认不联网。** `run.bat`（源码启动）与 `packaging\build.bat`（打包）
+> 启动前都会跑一遍依赖自检（`packaging/ensure_deps.py`）：缺什么会列出来，并打印带
+> 版本约束的手工安装命令（含创建 `.venv` 的步骤），然后直接失败退出，**不会自动从 PyPI 安装**。
 >
-> 想跳过询问直接装用 `--no-ask`；反过来，CI 与 `build.bat --no-install` 会通过
-> 环境变量 `UTS_NO_AUTO_INSTALL=1` 关掉自动安装，保持"缺依赖就直接失败"——
+> 需要联网安装时显式加 `--install-deps`（或设置 `UTS_AUTO_INSTALL=1`）；
+> `build.bat --no-install` 与 `UTS_NO_AUTO_INSTALL=1` 强制禁用自动安装（优先于显式开关）。
+> CI 与发布流程按锁文件 `requirements-release.txt`（含哈希）安装，保持严格模式——
 > 这样 `pyproject.toml` 漏写依赖时能当场暴露，而不是被自动补装掩盖过去。
 
-> 各依赖都带兼容上界。`pandas` 2.x 已无法写出 `.xls`，因此本项目只支持**读取** `.xls`，
-> 不提供 `.xls` 导出。
+> 各依赖都带兼容上界。`pandas` 2.x 与 3.x 均在支持范围内（CI 覆盖 2.3.3 / 3.1.2）。
+> `pandas` 已无法写出 `.xls`，因此本项目只支持**读取** `.xls`，不提供 `.xls` 导出。
 
 ---
 
@@ -87,7 +94,7 @@ Windows 上最省事的方式是**双击 `run.bat`**（自动定位项目根目�
 
 ```bash
 run.bat                            # Windows：等价于下面的 GUI 启动
-python splitter.py                 # 兼容旧用法
+python splitter.py                 # 兼容旧用法（无参数 GUI，带参数 CLI）
 python -m universal_table_splitter # 等价
 table-splitter-gui                 # 安装后可用
 ```
@@ -100,7 +107,7 @@ table-splitter-gui                 # 安装后可用
 
 ```bat
 run.bat 表格.csv -o 输出 -n 5000   :: 参数原样透传给命令行
-run.bat --dry-run                  :: 只显示解析到的根目录与将要执行的动作
+run.bat --dry-run                  :: 只显示解析结果；不检查依赖，干净克隆也能运行
 run.bat -- --help                  :: 「--」之后的内容交给程序解析
 ```
 
@@ -133,7 +140,7 @@ table-splitter huge.csv --clean-partial
 | `input` | 输入文件（CSV / TSV / Excel / JSON / JSONL） |
 | `-o, --output` | 输出目录，默认与输入文件同目录 |
 | `-n, --rows` | 每份行数，`1 – 1000000`，默认 `1000` |
-| `-d, --digits` | 编号位数，默认 `001`（即 3 位）；超出位数会自然增宽（`999` → `1000`） |
+| `-d, --digits` | 编号样例，默认 `001`（宽度取样例字符数，即 3 位；`003` 同为 3 位，传入 `3` 只有 1 位）；超出宽度会自然增宽（`999` → `1000`） |
 | `-f, --format` | 导出格式：`csv` / `tsv` / `xlsx` / `json` / `html`，默认与输入同族 |
 | `--sheet` | Excel 工作表名称 |
 | `--no-fidelity` | 关闭保真模式，允许 pandas 自动推断列类型 |
@@ -149,14 +156,15 @@ table-splitter huge.csv --clean-partial
 
 ### 关于「编号格式」
 
-界面上的「编号格式」输入的是**编号位数**，`001` 表示生成 `001`、`002`…`010`。
-它不是 Python 格式字符串，输入 `03d` 会被判为非法。
+界面上的「编号格式」与 `-d/--digits` 输入的是**编号样例**，宽度等于样例的字符数：
+`001` 或 `003` 都生成 `001`、`002`…`010`；传入 `3` 只生成 `1`、`2`…，编号超出宽度时会自然
+增宽（`999` → `1000`）。它不是 Python 格式字符串，输入 `03d` 会被判为非法。
 
 ### 关于「保真模式」
 
 | | 开启（默认） | 关闭 |
 | --- | --- | --- |
-| 读取方式 | `dtype=str` + `keep_default_na=False` | 交给 pandas 推断 |
+| 读取方式 | 字符串保真读取（`dtype=str`；JSON 在 pandas 3 下先关闭推断再转字符串）+ `keep_default_na=False` | 交给 pandas 推断 |
 | `00123` | `00123` | `123` |
 | `9007199254740993` | 原样 | 可能丢精度/变科学计数法 |
 | 整数列含空值 | 原样 | 整列变 `float`，导出成 `1.0` |
@@ -198,6 +206,7 @@ universal_table_splitter/
 │   ├── readers.py        #   编码探测 / 分隔符嗅探 / 流式读取 / 安全预检
 │   ├── writers.py        #   导出注册表 / 原子写入 / 公式转义 / OS 错误翻译
 │   ├── job.py            #   SplitJob + run_split：校验 → 预检 → 执行 → 进度 → 取消
+│   ├── dependency_table.py # 纯字面量依赖表（core 与 packaging/ensure_deps.py 共用）
 │   └── deps.py           #   可选依赖自检
 ├── ui/                   # 界面层：PySide6，只负责交互与渲染
 │   ├── app.py            #   入口：QApplication 初始化 + 主题加载 + 开窗口
@@ -229,12 +238,14 @@ Universal_Table_Splitter/
 ├── run.bat                        # ★ 快速启动：自动定位项目根、校验环境、日志
 ├── splitter.py                    # 兼容入口（也是 PyInstaller 的入口脚本）
 ├── pyproject.toml                 # 项目元数据 + 依赖 + pytest/ruff 配置（唯一事实来源）
-├── requirements.txt               # 仅运行时依赖，便于 `pip install -r`
+├── requirements-release.in / .txt # 发布锁文件：构建/运行时依赖固定版本 + sha256 哈希
 ├── README.md  CHANGELOG.md  LICENSE
-├── .github/workflows/release.yml  # ★ 自动打包 + 自动发布（仅 Windows，不跑测试）
+├── .github/workflows/
+│   ├── ci.yml                     # PR/push：ruff + Python 3.12/3.13 快速测试
+│   └── release.yml                # ★ 自动打包 + 自动发布（仅 Windows，不跑测试）
 ├── .pre-commit-config.yaml        # 提交前 ruff 检查与格式化
 ├── docs/
-│   ├── RELEASE.md                 # ★ 发布流程 + GitHub 侧配置清单（Splitter 令牌/权限）
+│   ├── RELEASE.md                 # ★ 发布流程 + GitHub 侧配置清单（令牌/权限/锁文件）
 │   └── screenshot.png             # 界面预览（打包版实拍）
 ├── packaging/
 │   ├── build.bat                  # ★ 打包脚本：单文件 exe，支持 -o 输出目录 / -i 图标
@@ -243,7 +254,7 @@ Universal_Table_Splitter/
 ├── universal_table_splitter/      # 源码（见上文「架构」）
 └── tests/
     ├── data/README.md             # 大体积测试数据说明（数据本身不进版本库）
-    └── test_*.py                  # 12 个测试文件
+    └── test_*.py                  # 16 个测试文件
 ```
 
 ## 参与开发
@@ -265,9 +276,9 @@ Universal_Table_Splitter/
 ## 开发
 
 ```bash
-pip install -e ".[dev]"          # 或 pip install -r requirements.txt
+pip install -e ".[dev]"
 
-pytest                           # 211 个用例，约 15 秒
+pytest                           # 333 个快速用例（默认跳过 slow）
 pytest -m slow                   # 另需 tests/data/danbooru_art_full.csv
 pytest --cov=universal_table_splitter
 
@@ -296,15 +307,15 @@ pre-commit install               # 提交前自动跑上面的检查
 | 用例 | 防护的缺陷 |
 | --- | --- |
 | `test_cancel_after_first_chunk_stops_writing` | 「取消」实际上不生效 |
-| `test_start_operation_rejects_concurrent_worker` | 取消后再次点击会并发写同一批文件 |
+| `test_start_is_ignored_while_busy` | 运行中再次点击会并发写同一批文件 |
 | `test_xls_export_is_gone` | `.xls` 导出必然失败 |
-| `test_windows_backslashes_are_not_escaped` | 拖放路径里的空格与反斜杠被破坏 |
+| `test_path_is_stripped` | Windows 路径里的反斜杠与首尾空白被破坏 |
 | `test_gbk_file_is_readable` | GBK 中文 CSV 直接报错 |
 | `test_csv_is_written_with_bom` | 中文 CSV 在 Excel 中乱码 |
 | `test_fidelity_keeps_leading_zeros` | 前导零/长数字静默失真 |
 | `test_multi_sheet_selection` | 多 sheet 只读第一个 |
 | `test_atomic_write_leaves_no_temp_file_on_failure` | 失败留下残渣文件 |
-| `test_language_switch_keeps_live_progress_text` | 运行中切换语言丢失进度 |
+| `test_language_switch_keeps_result_summary` | 切换语言把已完成的结果摘要冲掉 |
 | `test_all_keys_referenced_in_code_exist` | 错误文案中英混杂 |
 
 ---
@@ -319,7 +330,7 @@ packaging\build.bat -o D:\发布             :: 自定义输出目录
 packaging\build.bat -i assets\app.ico      :: 指定图标
 packaging\build.bat -n 表格分割器           :: 指定 exe 名称
 packaging\build.bat --no-clean             :: 复用构建缓存，重打包更快
-packaging\build.bat --dry-run              :: 只看将要执行什么，不真正打包
+packaging\build.bat --dry-run              :: 只看将要执行什么，不真正打包（不检查依赖）
 packaging\build.bat -h                     :: 查看全部选项
 ```
 
@@ -328,15 +339,17 @@ packaging\build.bat -h                     :: 查看全部选项
 - **单个 exe**，已内置 Python 与全部依赖（pandas / openpyxl / PySide6 等），
   可直接拷到没装 Python 的 Windows 机器运行；exe 的属性里带版本号（与标题栏同源）；
 - **打包前强制校验依赖完整性**：缺任何一项运行时依赖都会中止构建并列出缺什么。
-  这一步挡的是"在缺依赖的机器上打出一个悄悄少了功能的 exe"。缺依赖时会先问你要不要
-  联网装上（`--no-install` 可关掉）；
-- 首次打包约 3–6 分钟，体积约 **87 MB**（PySide6 与 pandas 各占一大块）；
+  这一步挡的是"在缺依赖的机器上打出一个悄悄少了功能的 exe"。默认不自动联网安装，
+  需要时加 `--install-deps`（或 `UTS_AUTO_INSTALL=1`）；`--no-install` 强制禁用；
+  PyInstaller 固定为 `6.22.3`；
+- 首次打包约 3–6 分钟，体积约 **70.3 MiB（73,678,259 字节 / 73.7 MB）**（PySide6 与 pandas 各占一大块）；
 - 输出目录、临时目录、图标、exe 名称都可自定义；相对路径按**项目根目录**解析，
   双击运行也不会把产物丢到系统目录；
 - 完整构建输出实时打印并写入 `<输出目录>\build.log`；失败时脚本会打印日志尾部，
   并区分「包未安装」「图标缺失」「构建失败」「产物未生成」等原因；
-- 打包前自动检查 Python 版本、运行时依赖与 PyInstaller，缺失时询问是否安装
-  （`--no-install` 可关闭询问）。
+- 打包前自动检查 Python 版本（>=3.12）、运行时依赖与 PyInstaller；缺失时默认不联网安装，
+  打印带版本约束的手工安装命令。显式加 `--install-deps`（或 `UTS_AUTO_INSTALL=1`）才允许
+  自动安装，`--no-install`（或 `UTS_NO_AUTO_INSTALL=1`）强制禁用；PyInstaller 固定 `6.22.3`。
 
 > 也可以直接使用 spec：`pyinstaller packaging/table_splitter.spec`。
 > 由于 PyInstaller 在读入 `.spec` 后会忽略 `--icon`/`--name` 等命令行选项，
@@ -346,24 +359,33 @@ packaging\build.bat -h                     :: 查看全部选项
 
 ## 发布新版本（自动化）
 
-GitHub Actions 只负责**打包与发布，不运行任何测试**。打一个标签即可完成全流程：
+GitHub Actions 会在 PR 与推送到 `dev` / `main` 时运行 `ruff check` 与快速测试
+（Python 3.12 / 3.13 × pandas 2.3.3 / 3.1.2）；发布工作流只负责**打包与发布**。打一个标签即可完成全流程：
 
 ```bash
 # 1) 先改版本号（唯一来源）
-#    universal_table_splitter/__init__.py -> __version__ = "1.0.0"
+#    universal_table_splitter/__init__.py -> __version__ = "1.1.0"
 # 2) 推标签，剩下的交给 Actions
-git tag -a v1.0.0 -m "1.0.0"
-git push origin v1.0.0
+git tag -a v1.1.0 -m "1.1.0"
+git push origin v1.1.0
 ```
 
 Actions 会自动：打包 Windows 单文件 exe → 构建 wheel/sdist → 创建 Release 并附上全部产物与
 SHA256 校验和。所有作业都跑在 `windows-latest` 上，**不在 Ubuntu 上打包、不产出任何 Linux 制品**。
 标签与 `__version__` 不一致时会直接失败并提示，避免版本错配。
 
-发布使用仓库 Secret **`Splitter`**（`${{ secrets.Splitter }}`）作为令牌，未配置时自动回退到
-内置 `GITHUB_TOKEN`，日志里会打印实际使用的来源。也可以在 `Actions → Release → Run workflow`
-手动触发（在分支上触发只产出构建物、不建 Release）。首次使用前建议先配好该 Secret，
-完整清单见 [docs/RELEASE.md](docs/RELEASE.md)。
+发布优先使用最小权限的内置 `GITHUB_TOKEN`；若它无法创建/更新 Release，则自动回退到
+仓库 Secret **`Splitter`**（`${{ secrets.Splitter }}`），日志里会打印实际使用的令牌来源。
+构建依赖与 PyInstaller / build 工具按 `requirements-release.txt` 哈希锁安装；exe 在发布前会做
+`--version` 与 offscreen GUI 启动冒烟，发布后下载线上附件重算 SHA256 校验。
+也可以在 `Actions → Release → Run workflow` 手动触发（在分支上触发只产出构建物、不建 Release）；
+已存在的 Release 重跑时只补传缺失附件，不覆盖已有附件。完整清单见 [docs/RELEASE.md](docs/RELEASE.md)。
+
+### 下载与校验（当前未签名）
+
+发布 exe 目前**没有商业代码签名**，Windows SmartScreen 可能提示“Windows 已保护你的电脑”。
+请只从 GitHub Releases 下载，先用 `exe.sha256` 或 `SHA256SUMS.txt` 核对 SHA256；确认来源与哈希一致后，
+才选择“更多信息”→“仍要运行”。签名成本、暂缓理由与重新评估条件见 [docs/code-signing.md](docs/code-signing.md)。
 
 ---
 
@@ -376,7 +398,7 @@ SHA256 校验和。所有作业都跑在 `windows-latest` 上，**不在 Ubuntu 
 - xlsx 写入速度受 openpyxl 限制，行数很多时建议导出 CSV/TSV；
 - `--escape-formulas` 会给单元格加前导 `'`，Excel 中会看到这个字符，属预期行为；
 - 界面是**固定深色主题**，不跟随系统深浅色设置（Qt 的 Fusion 风格 + 自定义 QSS 保证了跨平台一致）；
-- 打包体积约 87 MB——PySide6 是完整的 Qt 运行时。
+- 打包体积约 70.3 MiB（73,678,259 字节 / 73.7 MB）——PySide6 是完整的 Qt 运行时。
 
 ---
 

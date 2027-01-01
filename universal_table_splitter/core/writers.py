@@ -11,12 +11,11 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
-from typing import Callable
 from uuid import uuid4
 
 import pandas as pd
@@ -32,7 +31,7 @@ _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 _MAX_CONFLICT_ATTEMPTS = 1_000
 
 
-class ConflictPolicy(str, Enum):
+class ConflictPolicy(str, Enum):  # noqa: UP042 - 保持 str, Enum 的既有字符串化行为
     """同名输出文件的处理策略。"""
 
     OVERWRITE = "overwrite"
@@ -44,7 +43,6 @@ class ExportSpec:
     key: str
     ext: str
     write: Callable[[pd.DataFrame, Path], None]
-    text_based: bool = False
 
     def __call__(self, frame: pd.DataFrame, path: Path) -> None:
         self.write(frame, path)
@@ -75,11 +73,11 @@ def _write_html(frame: pd.DataFrame, path: Path) -> None:
 
 EXPORT_FORMATS: Mapping[str, ExportSpec] = MappingProxyType(
     {
-        "csv": ExportSpec("csv", ".csv", _write_csv, text_based=True),
-        "tsv": ExportSpec("tsv", ".tsv", _write_tsv, text_based=True),
+        "csv": ExportSpec("csv", ".csv", _write_csv),
+        "tsv": ExportSpec("tsv", ".tsv", _write_tsv),
         "xlsx": ExportSpec("xlsx", ".xlsx", _write_xlsx),
         "json": ExportSpec("json", ".json", _write_json),
-        "html": ExportSpec("html", ".html", _write_html, text_based=True),
+        "html": ExportSpec("html", ".html", _write_html),
     }
 )
 
@@ -110,7 +108,9 @@ def escape_formula_cells(frame: pd.DataFrame) -> pd.DataFrame:
     result = frame.copy()
     for column in result.columns:
         series = result[column]
-        if series.dtype != object:
+        # pandas 3 的字符串 dtype（以及 StringDtype）不再是 object；
+        # 只认 object 会让公式转义在迁移后静默失效。
+        if not pd.api.types.is_string_dtype(series.dtype):
             continue
         mask = series.map(_is_formula_like)
         if not bool(mask.any()):

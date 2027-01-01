@@ -22,6 +22,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..i18n import tr
+
 
 def make_label(text: str = "", role: str = "", parent: QWidget | None = None) -> QLabel:
     """创建一个带语义标记的标签。
@@ -85,7 +87,7 @@ class PathPicker(QWidget):
         self.edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.edit.textChanged.connect(self.pathChanged.emit)
 
-        self.browse_button = QPushButton("浏览…")
+        self.browse_button = QPushButton(tr("btn.browse"))
         self.browse_button.setFixedWidth(80)
         self.browse_button.clicked.connect(self.browse)
 
@@ -125,6 +127,9 @@ class PathPicker(QWidget):
 
     def set_title(self, text: str) -> None:
         self.title_label.setText(text)
+
+    def set_file_filter(self, text: str) -> None:
+        self._file_filter = text
 
     # ------------------------------------------------------------------ 内部
 

@@ -9,6 +9,8 @@ from __future__ import annotations
 import contextlib
 import logging
 import logging.handlers
+import os
+import re
 import sys
 import threading
 from pathlib import Path
@@ -20,6 +22,34 @@ _MAX_BYTES = 1_000_000
 _BACKUP_COUNT = 3
 
 _configured = False
+
+_ABS_PATH_RE = re.compile(
+    r"(?<![\w:/])"
+    r"(?:[A-Za-z]:[\\/](?:[^\\/\s\"'<>|:*?]+[\\/])*[^\\/\s\"'<>|:*?]+"
+    r"|/(?:[^\s/\"'<>|:]+/)*[^\s/\"'<>|:]+)"
+)
+
+
+def safe_log_path(path: str | os.PathLike[str]) -> str:
+    """日志中只保留路径最后一段，避免泄露用户目录结构。"""
+    raw = os.fspath(path)
+    name = re.split(r"[\\/]", raw.rstrip("\\/"))[-1] if raw else ""
+    return name or "<path>"
+
+
+def redact_paths(text: str) -> str:
+    """把文本中的 Windows/POSIX 绝对路径替换为 basename。"""
+
+    def _replace(match: re.Match[str]) -> str:
+        name = re.split(r"[\\/]", match.group(0))[-1]
+        return name or "<path>"
+
+    return _ABS_PATH_RE.sub(_replace, text)
+
+
+class _RedactingFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        return redact_paths(super().format(record))
 
 
 def log_file_path() -> Path:
@@ -74,7 +104,9 @@ def setup_logging(
             target, maxBytes=_MAX_BYTES, backupCount=_BACKUP_COUNT, encoding="utf-8"
         )
         file_handler.setFormatter(
-            logging.Formatter("%(asctime)s %(levelname)-7s [%(threadName)s] %(name)s: %(message)s")
+            _RedactingFormatter(
+                "%(asctime)s %(levelname)-7s [%(threadName)s] %(name)s: %(message)s"
+            )
         )
         handlers.append(file_handler)
     except OSError:
@@ -83,7 +115,7 @@ def setup_logging(
 
     stream_handler = logging.StreamHandler(sys.stderr)
     stream_handler.setLevel(console_level)
-    stream_handler.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
+    stream_handler.setFormatter(_RedactingFormatter("%(levelname)s: %(message)s"))
     handlers.append(stream_handler)
 
     logging.basicConfig(level=level, handlers=handlers, force=True)

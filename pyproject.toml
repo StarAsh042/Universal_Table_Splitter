@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "universal-table-splitter"
 description = "跨平台 GUI 表格分割工具：按行数把大表切成多个文件，支持 CSV / Excel / JSON / TSV"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.12"
 license = { file = "LICENSE" }
 authors = [{ name = "StarAsh042", email = "StarAsh042@users.noreply.github.com" }]
 keywords = ["csv", "excel", "json", "tsv", "split", "gui", "tkinter", "pandas"]
@@ -20,15 +20,13 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Office/Business",
     "Topic :: Utilities",
 ]
 dependencies = [
-    "pandas>=2.0.3,<3.0",
+    "pandas>=2.0.3,<4.0",
     # 界面层：PySide6（Qt 官方 Python 绑定）。选它是因为一份全局 QSS 就能统一
     # 控件内边距、圆角与深色配色，Qt 也自带原生拖放与高 DPI 缩放。
     "PySide6>=6.6,<7",
@@ -43,9 +41,10 @@ dependencies = [
 dev = [
     "pytest>=7.4",
     "pytest-cov>=4.1",
-    "ruff>=0.4",
+    "ruff==0.17.8",
     "pre-commit>=3.6",
-    "pyinstaller>=6.3",
+    "pyinstaller==6.22.3",
+    "build==1.6.1",
 ]
 
 [project.scripts]
@@ -83,19 +82,43 @@ filterwarnings = [
 # ---------------------------------------------------------------------- 静态检查
 [tool.ruff]
 line-length = 100
-target-version = "py39"
+target-version = "py312"
 exclude = [".git", ".codebuddy", "build", "dist"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM", "RET", "PIE"]
+select = [
+    "E",
+    "F",
+    "W",
+    "I",
+    "UP",
+    "B",
+    "C4",
+    "SIM",
+    "RET",
+    "PIE",
+    "S",
+    "TRY",
+    "RUF",
+    "C901",
+    "PLR2004",
+]
 ignore = [
     "E501",   # 行长由 formatter 负责
     "B008",   # 允许在默认参数里调用函数（dataclass/typer 风格）
     "SIM108", # 允许 if/else 三元，不必强行改写可读性更好的分支
 ]
+allowed-confusables = ["，", "：", "；", "（", "）", "？", "＝"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["S101", "E402"]   # 测试允许 assert 与延迟导入
+"tests/*" = [
+    "S101",    # 测试允许 assert
+    "E402",    # 测试允许延迟导入
+    "RUF001",  # 测试数据包含中文全角标点与全角数字
+    "RUF002",
+    "RUF003",
+    "PLR2004", # 测试断言中的字面量阈值即预期值
+]
 
 [tool.ruff.lint.isort]
 known-first-party = ["universal_table_splitter"]

@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 APP_NAME = "Universal Table Splitter"
-APP_NAME_CN = "通用表格分割器"
 APP_SLUG = "universal_table_splitter"
 GITHUB_URL = "https://github.com/StarAsh042"
 AUTHOR = "StarAsh042"
@@ -37,20 +36,10 @@ MAX_INFLATE_RATIO = 200
 #: UI 进度刷新节流间隔（秒）
 PROGRESS_MIN_INTERVAL_S = 0.08
 
-#: UI 队列轮询间隔（毫秒）
-QUEUE_POLL_MS = 60
-
-#: 等待用户确认的超时（秒），超时视为中止任务
-CONFIRM_TIMEOUT_S = 300.0
-
 #: 默认窗口尺寸。界面改用 PySide6 后新增了文件预览区，需要更高的窗口
 WINDOW_GEOMETRY = "1000x900"
 WINDOW_MIN_WIDTH = 860
 WINDOW_MIN_HEIGHT = 760
-
-#: 保留的"编号格式"输入框宽度
-FORMAT_ENTRY_WIDTH = 8
-SIZE_ENTRY_WIDTH = 10
 
 #: 单次 CSV 分块读取时，判断取消的检查间隔（行）
 CANCEL_CHECK_INTERVAL = 50_000

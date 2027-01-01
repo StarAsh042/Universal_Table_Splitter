@@ -3,6 +3,64 @@
 本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 结构，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+## [1.1.0] - 2027-01-01
+
+### 修复
+
+- 兼容 pandas 3.x：JSON 保真读取在 pandas 3 下改用 `dtype=False` 后转字符串，保留 `date`
+  列原始文本且不触发 `convert_dates` 的 `Pandas4Warning`；公式转义兼容 `StringDtype`，
+  写出前转义不修改调用方 DataFrame；新增真实 CSV/TSV/XLSX/XLS/JSON/JSONL 读取 ×
+  CSV/TSV/XLSX/JSON/HTML 导出的回归矩阵。
+- 修复公式转义判定（`is_string_dtype`），避免部分 dtype 或新版 pandas 下静默跳过转义；
+  `--escape-formulas` 仍保持显式开启。
+- 失败或取消后只清理本次新建的部分输出文件，不删除用户已有文件。
+- `.xlsm` 纳入输入支持（输出不保留 VBA 宏）；工作表列表同样校验解压比；读取异常统一翻译；
+  `list_sheets` 等路径确保资源关闭。
+- 总行数未知时扫描输出命名冲突并要求确认，进度显示不再把未知总数当作 0。
+- CLI 修复窄控制台编码崩溃、`--lang` 解析、`--clean-partial`/`--quiet` 帮助与未知总数提示。
+- GUI 修复关闭窗口阻塞、预览取消、文件选择器本地化、输入/输出路径 `~` 展开与部分输出清理。
+- 清理死代码；settings 增加范围校验；日志路径脱敏；`csv.Error` 映射为 `AppError`；
+  打包 spec 临时文件改为唯一名并显式关闭 UPX。
+ - 修复打包后的 exe 入口忽略命令行参数的问题：`UniversalTableSplitter.exe --version` 现在输出
+   版本并退出，不再进入 GUI 事件循环；发布前冒烟因此可以完成 CLI 检查后再启动 GUI。
+
+### 变更
+
+- 新增 `docs/code-signing.md` 代码签名与 SmartScreen 成本评估（结论：暂缓采购，列出对比方案与可度量触发条件）；
+  README 增加当前未签名发布的 SHA256 校验说明（#8）。
+- 依赖约束放宽为 `pandas>=2.0.3,<4.0`，CI 矩阵覆盖 Python 3.12/3.13 ×
+  pandas 2.3.3/3.1.2；发布构建的哈希锁文件仍固定 `pandas==2.3.3`。
+- 读取层增加 `TableSource` 协议与取消令牌类型，`open_table` 返回该协议并补齐读源类型注解，
+  移除过时的 `type: ignore`；行为不变，`mypy --strict` 全包报错由 57 降至 28。
+- 读源类抽取公共基类 `_BaseSource`，统一整表切片、取消检查与关闭钩子；三个读源只保留
+  打开与流式分帧逻辑，行为不变。
+ - CLI 与 GUI 的 `SplitJob` 组装统一走共享 `build_job`，默认输出目录、导出格式与原始输入解析
+   保持一致；设置值范围校验继续由 `Settings.load` 与既有测试保护，行为不变。
+- 依赖清单抽为纯字面量共享模块 `core/dependency_table.py`，`core.deps` 与
+  `packaging/ensure_deps.py` 共用同一来源；`ensure_deps.py` 不再用 AST 解析源码。
+- 静态检查分级：启用 `S`、`TRY`、`RUF`、`C901` 与 `PLR2004`；测试目录通过
+  per-file-ignores 忽略全角标点、魔法数与 `S101`，中文标点加入 `allowed-confusables`，
+  其余告警用定向 `noqa` 记录，`F`/`E9`/`S`/`TRY` 保持失败。
+- 拆分 `run_split` 与 CLI `main` 的长函数，抽取输出写入、错误翻译与执行/提示辅助函数；
+  复杂度回落到阈值内并移除临时 `C901` 豁免，行为不变。
+- Python 支持范围收口到 3.12–3.13（`requires-python >=3.12`）；新增 CI 工作流执行 `ruff` 与
+  Windows 上 Python 3.12/3.13 快速测试。
+- 发布工作流 actions 固定到 40 位提交 SHA；依赖按带哈希的 `requirements-release.txt` 安装；
+  发布前冒烟启动 exe，发布后下载线上资产重算 SHA256；已有 Release 只补传缺失附件（不再覆盖），
+  创建 Release 使用 `--verify-tag`；默认最小权限 `GITHUB_TOKEN`，失败时回退 Secret `Splitter`。
+- `run.bat` 与 `packaging/build.bat` 默认不自动联网安装依赖，优先项目 `.venv` 并强制 Python >=3.12；
+  显式 `--install-deps` 或 `UTS_AUTO_INSTALL=1` 才安装，`--no-install`/`UTS_NO_AUTO_INSTALL=1` 强制禁用；
+  PyInstaller 固定 `6.22.3`。
+- 移除 `requirements.txt`，`pyproject.toml` 成为唯一依赖来源；开发依赖 ruff 固定 `0.17.8` 并与 pre-commit 对齐。
+- 文档更正打包体积（73,678,259 字节 / 约 70.3 MiB）、测试数量与 `-d` 编号样例说明。
+
+### 已知限制
+
+- pandas 3.x 读取 `.xls` 仍由 `xlrd` 引擎完成，pandas 会发出该引擎未来将被移除的
+  `Pandas4Warning`；功能当前正常，后续再评估迁移到 `calamine` 引擎。
+
 ## [1.0.0] - 2026-10-10
 
 通用表格分割器首个版本：把一份大表格按行数切成若干小文件。
@@ -85,10 +143,13 @@
 - **依赖声明**：`pyproject.toml` 是唯一事实来源，字段带兼容上界；`pywin32` 加平台标记。
 - **导出格式**统一为 `csv / tsv / xlsx / json / html`，默认与输入同族。
 - **界面固定为深色主题**，不跟随系统深浅色设置，换来跨平台一致的观感；DPI 缩放交给 Qt 6。
-- **打包**：单文件 exe 约 87 MB——PySide6 是完整的 Qt 运行时。spec 里排除了
-  用不到的 Qt 大模块（QtWebEngine、Qt3D、QtQuick 等）以及可能被间接拉进来的
-  `tkinter` / `pandastable`，并且不对 PySide6 使用 `collect_all`
-  ——那会把整个 Qt 拖进来让产物翻倍。
+- **打包**：单文件 exe 实测 73,678,259 字节（约 70.3 MiB / 73.7 MB）——PySide6 是完整的 Qt 运行时。
+  spec 里排除了用不到的 Qt 模块的 Python 绑定（QtWebEngine、Qt3D、QtQuick 等）以及可能被间接
+  拉进来的 `tkinter` / `pandastable`，并且不对 PySide6 使用 `collect_all`
+  ——那会把整个 Qt 拖进来让产物翻倍。注意 excludes 只作用于 Python 绑定：PyInstaller hook
+  仍会沿 `qpdf.dll`、`qtvirtualkeyboardplugin.dll` 等插件依赖链带入 11 个 Qt 二进制
+  （含 `Qt6Quick.dll`、`Qt6Qml*.dll`、`Qt6Pdf.dll`，解压 41,080,680 字节 / 压缩 16,472,565 字节），
+  QtQuick 二进制仍在产物中。
 - **两个 `.bat` 使用 GBK(cp936) + CRLF，且脚本内不调用 `chcp`**：cmd.exe 按"当前控制台
   代码页"解码批处理文件，而 `goto` / `call` 按字节偏移跳转；在文件中途 `chcp` 会让先前
   算好的偏移与新解码方式错位，cmd 会从某一行中间继续解析。保持"文件编码 == 控制台代码页"

@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -19,15 +20,13 @@ class AppError(Exception):
     """携带 i18n key 的业务异常。"""
 
     default_key = "err.unexpected"
+    partial_files: tuple[Path, ...] = ()
+    overwritten_files: tuple[Path, ...] = ()
 
     def __init__(self, key: str | None = None, **ctx: Any) -> None:
         self.key = key or self.default_key
         self.ctx = ctx
         super().__init__(f"{self.key} {ctx}" if ctx else self.key)
-
-    def as_dict(self) -> dict[str, Any]:
-        """序列化，便于跨线程通过队列传递。"""
-        return {"key": self.key, "ctx": dict(self.ctx)}
 
 
 class ValidationError(AppError):

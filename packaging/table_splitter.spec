@@ -75,13 +75,13 @@ def read_app_version() -> str:
 
 
 def verify_runtime_dependencies() -> None:
-    """打包前校验运行时依赖；缺失时询问用户，确认后自动从 PyPI 安装。
+    """打包前校验运行时依赖；默认不自动联网安装，缺失时给出带版本约束的手工安装命令。
 
     为什么必须挡住：``hiddenimports`` 里的 ``"xlrd"`` 是"软"的——打包机上没装
     xlrd 时它静默失效，exe 照样构建成功，但用户打开 .xls 才报错。代价是用户
     拿到一个缺功能的包却无人察觉。
 
-    具体逻辑（校验 → 询问 → pip 安装 → 复验）在 ``packaging/ensure_deps.py`` 里，
+    具体逻辑（校验 → 默认失败并提示 / 显式 opt-in 才 pip 安装）在 ``packaging/ensure_deps.py`` 里，
     与 ``run.bat`` 共用一份，避免两处判断不一致。依赖清单则来自
     ``universal_table_splitter.core.deps.DEPENDENCIES``，与应用内提示同源。
 
@@ -140,7 +140,10 @@ def write_version_resource(version: str) -> Path:
   ]
 )
 """
-    target = Path(tempfile.gettempdir()) / "uts_version_info.txt"
+    # 每次构建使用唯一临时文件，避免并发构建互相覆盖同一个固定文件名
+    fd, name = tempfile.mkstemp(prefix="uts_version_info_", suffix=".txt")
+    os.close(fd)
+    target = Path(name)
     # 带 BOM 写出：PyInstaller 读取时会优先识别 BOM，中文才不会乱码
     target.write_text(content, encoding="utf-8-sig")
     return target
@@ -247,7 +250,8 @@ exe = EXE(  # noqa: F821
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    # 默认禁用 UPX：构建机无需安装 UPX，也避免压缩带来的杀软误报与不可复现产物
+    upx=False,
     upx_exclude=[],
     runtime_tmpdir=None,
     console=False,  # 窗口程序，不弹黑框

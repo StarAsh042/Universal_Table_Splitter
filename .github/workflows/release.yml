@@ -1,14 +1,14 @@
 # =============================================================================
 #  Release —— 自动打包 + 自动发布（仅 Windows）
 #
-#  这个工作流**只做打包与发布，不运行任何测试**（lint / pytest 均不在 CI 中执行，
-#  请用本地 pre-commit 与 pytest 把关）。
+#  这个工作流**只做打包与发布，不运行任何测试**（lint / pytest 由 ci.yml 在 PR/push
+#  时执行，本地也可用 pre-commit 与 pytest 把关）。
 #
 #  本工作流不在 Ubuntu / Linux 上打包，也不产出任何 Linux 制品：
 #  所有作业都跑在 windows-latest 上，产物只有 exe 与纯 Python 分发包。
 #
 #  触发方式
-#    1) 推送版本标签：git tag v1.0.0 && git push origin v1.0.0
+#    1) 推送版本标签：git tag v1.1.0 && git push origin v1.1.0
 #    2) 手动：Actions → Release → Run workflow
 #       （在标签上手动触发 → 发布该标签；在分支上手动触发 → 只产出构建物，不建 Release）
 #
@@ -18,8 +18,11 @@
 #    · *.whl / *.tar.gz       Python 分发包（纯 Python，跨平台）
 #    · SHA256SUMS.txt         分发包校验和
 #
-#  令牌：使用仓库 Secret `Splitter`（${{ secrets.Splitter }}）；
-#  未配置时自动回退到内置 ${{ secrets.GITHUB_TOKEN }}，实际使用的来源会打印在日志里。
+#  依赖：只按 requirements-release.txt 哈希锁定文件安装（--require-hashes），
+#  不接受上游漂移；构建工具版本也在锁文件里。
+#
+#  令牌：默认用最小权限的 GITHUB_TOKEN（需仓库允许 Actions 写入 Release）；
+#  失败时回退到仓库 Secret `Splitter`，实际使用的来源会打印在日志里。
 #  创建方式与所需权限见 docs/RELEASE.md
 # =============================================================================
 
@@ -64,25 +67,24 @@ jobs:
     timeout-minutes: 30
     env:
       # CI 保持严格：关掉 ensure_deps 的自动安装。
-      # 上面已经用 `pip install .` 按 pyproject.toml 装了全部依赖；如果这样还缺东西，
-      # 说明 pyproject.toml 漏写了依赖——必须当场失败，而不是被自动补装掩盖过去。
+      # 锁文件已安装全部运行时依赖；如果这样还缺东西，说明锁文件或 pyproject 漏写了
+      # 依赖——必须当场失败，而不是被自动补装掩盖过去。
       UTS_NO_AUTO_INSTALL: "1"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
 
-      - name: 安装运行依赖与 PyInstaller
-        # 界面层与拖放都不依赖 tkinter / ttkbootstrap / tkinterdnd2，
-        # 没有可选 extra 需要安装。PySide6 是默认依赖，pip install . 就会带上。
-        # 不安装 .[dev]：CI 不跑测试。
+      - name: 安装锁定依赖与 PyInstaller
+        # 按 requirements-release.txt 的哈希锁安装，不做版本漂移；
+        # 本项目自身用 --no-deps --no-build-isolation 安装，避免绕过锁文件。
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install . pyinstaller
-          python -c "import PySide6; print('PySide6 ok:', PySide6.__version__)"
+          python -m pip install --require-hashes --no-deps -r requirements-release.txt
+          python -m pip install --no-deps --no-build-isolation .
+          python -c "import PySide6, PyInstaller; print('PySide6', PySide6.__version__, '/ PyInstaller', PyInstaller.__version__)"
 
       - name: 校验标签与包内版本号一致
         # 防止出现「Release 上的版本号和 exe 内嵌版本对不上」这种错配
@@ -116,9 +118,8 @@ jobs:
           --workpath build
 
       - name: 规范产物文件名（发布必须用 ASCII 名）
-        # 实测：gh 会把非 ASCII 附件名改写成 default.<ext>（表格分割器.exe → default.exe），
-        # 因此发布用的文件名统一改成 ASCII；exe **内部**的产品名与版本资源仍是中文
-        # （窗口标题、属性里的 通用表格分割器 都不受影响），本地 build.bat 也照旧输出中文名。
+        # 实测：gh 会把非 ASCII 附件名改写成 default.<ext>，因此发布用的文件名统一改成 ASCII；
+        # exe **内部**的产品名与版本资源仍是中文（窗口标题、属性里的 通用表格分割器 不受影响）。
         shell: pwsh
         env:
           RELEASE_EXE_NAME: UniversalTableSplitter.exe
@@ -145,7 +146,60 @@ jobs:
           Get-ChildItem -Path $env:DIST_DIR -File | ForEach-Object { Write-Host ("  {0}" -f $_.Name) }
           Get-Content -LiteralPath "$target.sha256"
 
-      - uses: actions/upload-artifact@v7
+      - name: 冒烟启动 exe
+        # 不依赖真实桌面：--version 校验 CLI 入口；无参数 offscreen 启动 GUI，
+        # 等日志出现版本号再终止，确认打包后的 Qt 插件与依赖能真正启动。
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+          RELEASE_EXE_NAME: UniversalTableSplitter.exe
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:DIST_DIR $env:RELEASE_EXE_NAME
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "找不到 exe: $exe" }
+          $versionText = (python -c "from universal_table_splitter import __version__; print(__version__)").Trim()
+          $smokeRoot = Join-Path $env:RUNNER_TEMP ("uts-smoke-" + [guid]::NewGuid().ToString('N'))
+          $appData = Join-Path $smokeRoot 'AppData'
+          New-Item -ItemType Directory -Force -Path $appData | Out-Null
+          $env:LOCALAPPDATA = $appData
+
+          $outLog = Join-Path $smokeRoot 'version.out.log'
+          $errLog = Join-Path $smokeRoot 'version.err.log'
+          $p = Start-Process -FilePath $exe -ArgumentList '--version' -PassThru -Wait -NoNewWindow -RedirectStandardOutput $outLog -RedirectStandardError $errLog
+          if ($p.ExitCode -ne 0) {
+            $err = if (Test-Path -LiteralPath $errLog) { Get-Content -LiteralPath $errLog -Raw } else { '' }
+            throw "exe --version 失败（退出码 $($p.ExitCode)）：$err"
+          }
+          $outText = (Get-Content -LiteralPath $outLog -Raw).Trim()
+          if ($outText -ne $versionText) { throw "exe --version 输出不是期望版本 $versionText：$outText" }
+          Write-Host "exe --version 通过：$outText"
+
+          $guiOut = Join-Path $smokeRoot 'gui.out.log'
+          $guiErr = Join-Path $smokeRoot 'gui.err.log'
+          $proc = Start-Process -FilePath $exe -PassThru -NoNewWindow -RedirectStandardOutput $guiOut -RedirectStandardError $guiErr
+          $logFile = Join-Path $appData 'universal_table_splitter\logs\app.log'
+          $deadline = (Get-Date).AddSeconds(30)
+          $started = $false
+          try {
+            while ((Get-Date) -lt $deadline) {
+              if ($proc.HasExited) { break }
+              if (Test-Path -LiteralPath $logFile) {
+                $log = Get-Content -LiteralPath $logFile -Raw -Encoding UTF8
+                if ($log -and $log.Contains("v$versionText")) { $started = $true; break }
+              }
+              Start-Sleep -Milliseconds 500
+            }
+          } finally {
+            if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+            try { $proc.WaitForExit(10000) | Out-Null } catch {}
+          }
+          if (-not $started) {
+            $guiText = if (Test-Path -LiteralPath $guiErr) { Get-Content -LiteralPath $guiErr -Raw } else { '' }
+            throw "GUI 启动冒烟失败：30 秒内未在日志中看到版本 $versionText（进程退出码 $($proc.ExitCode)）：$guiText"
+          }
+          Write-Host "GUI 启动冒烟通过：日志包含版本 $versionText"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-exe
           path: |
@@ -162,18 +216,20 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
 
-      - name: 安装构建工具
-        run: python -m pip install --upgrade pip build
+      - name: 安装锁定构建工具
+        run: |
+          python -m pip install --require-hashes --no-deps -r requirements-release.txt
+          python -c "import build; print('build ok')"
 
       - name: 构建 wheel 与 sdist
-        run: python -m build
+        run: python -m build --no-isolation
 
       - name: 生成校验和
         # Windows runner 上没有 sha256sum，改用 PowerShell 的 Get-FileHash
@@ -186,7 +242,7 @@ jobs:
           $lines | Out-File -LiteralPath (Join-Path $env:DIST_DIR "SHA256SUMS.txt") -Encoding utf8
           $lines | ForEach-Object { Write-Host $_ }
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: python-dist
           path: ${{ env.DIST_DIR }}/*
@@ -205,79 +261,180 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: release-assets
           merge-multiple: true
 
+      - name: 校验本地发布资产
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-ChildItem -Path release-assets -File -Recurse | Sort-Object Name)
+          if ($files.Count -ne 5) {
+            throw "期望 5 个发布产物，实际找到 $($files.Count) 个：$($files.Name -join ', ')"
+          }
+          $names = @($files.Name)
+          foreach ($required in @('UniversalTableSplitter.exe', 'UniversalTableSplitter.exe.sha256', 'SHA256SUMS.txt')) {
+            if ($names -notcontains $required) { throw "缺少发布产物：$required" }
+          }
+          $wheels = @($names | Where-Object { $_ -like '*.whl' })
+          $sdists = @($names | Where-Object { $_ -like '*.tar.gz' })
+          if ($wheels.Count -ne 1 -or $sdists.Count -ne 1) {
+            throw "期望 1 个 wheel 与 1 个 sdist，实际：$($names -join ', ')"
+          }
+
+          function Get-Sha256([string]$Path) {
+            return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLower()
+          }
+          $exeHash = Get-Sha256 (Join-Path 'release-assets' 'UniversalTableSplitter.exe')
+          $exeSum = (Get-Content -LiteralPath (Join-Path 'release-assets' 'UniversalTableSplitter.exe.sha256') -Raw).Trim()
+          if ($exeSum -ne "$exeHash  UniversalTableSplitter.exe") {
+            throw "exe 校验和文件内容不一致：$exeSum"
+          }
+
+          $sumLines = @(Get-Content -LiteralPath (Join-Path 'release-assets' 'SHA256SUMS.txt') | Where-Object { $_.Trim() -ne '' })
+          $parsed = @{}
+          foreach ($line in $sumLines) {
+            if ($line -notmatch '^([0-9a-f]{64})\s+(.+)$') { throw "SHA256SUMS.txt 行格式不合法：$line" }
+            $parsed[$Matches[2].Trim()] = $Matches[1]
+          }
+          foreach ($file in $files) {
+            if ($file.Name -in @('UniversalTableSplitter.exe', 'UniversalTableSplitter.exe.sha256', 'SHA256SUMS.txt')) { continue }
+            if (-not $parsed.ContainsKey($file.Name)) { throw "SHA256SUMS.txt 缺少 $($file.Name)" }
+            if ($parsed[$file.Name] -ne (Get-Sha256 $file.FullName)) { throw "SHA256SUMS.txt 中 $($file.Name) 的哈希不匹配" }
+          }
+          if ($parsed.Count -ne 2) { throw "SHA256SUMS.txt 应包含 wheel 与 sdist 两行，实际 $($parsed.Count) 行" }
+          Write-Host "本地发布资产校验通过（5 个产物）"
+
       - name: 创建或更新 Release
         # 用 pwsh 调用 gh：Windows 下 argv 走 UTF-16，路径含中文/空格都不会丢；
-        # 注意附件**名**仍会被 gh 改写成 default.<ext>，所以上传的产物已在上一步改成 ASCII 名
+        # 注意附件**名**仍会被 gh 改写成 default.<ext>，所以上传的产物已改成 ASCII 名。
+        # 已有 Release 只补传缺失附件，绝不覆盖已有附件，重跑是幂等的。
         shell: pwsh
         env:
-          # 优先用仓库 Secret `Splitter`；未配置时回退到内置令牌
-          GH_TOKEN: ${{ secrets.Splitter || secrets.GITHUB_TOKEN }}
-          TOKEN_SOURCE: ${{ secrets.Splitter != '' && 'Splitter' || 'GITHUB_TOKEN' }}
+          # 默认用最小权限的内置令牌；只有失败时才回退到 Secret `Splitter`
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FALLBACK_GH_TOKEN: ${{ secrets.Splitter }}
           # 本作业没有 checkout，gh 无法从 git remote 推断目标仓库，必须显式指定
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
           DRAFT: ${{ github.event.inputs.draft }}
         run: |
           $ErrorActionPreference = 'Stop'
-          Write-Host "使用的令牌来源：$env:TOKEN_SOURCE"
-
+          $script:PrimaryToken = $env:GH_TOKEN
+          $script:FallbackToken = $env:FALLBACK_GH_TOKEN
+          $script:TokenSource = 'GITHUB_TOKEN'
           $assets = @(Get-ChildItem -Path release-assets -File -Recurse | Sort-Object Name)
-          if ($assets.Count -eq 0) { throw "release-assets 下没有任何产物" }
-          Write-Host "将要发布的产物："
-          $assets | ForEach-Object { Write-Host ("  {0}  {1:N1} MB" -f $_.Name, ($_.Length / 1MB)) }
+          if ($assets.Count -ne 5) { throw "期望 5 个发布产物，实际 $($assets.Count) 个" }
           $paths = @($assets.FullName)
 
           function Show-Hint {
-            Write-Host "::error::创建/更新 Release 失败，按下面顺序处理："
-            Write-Host "  1) 令牌权限：确认 Secret Splitter 的有效期与权限（classic 需 repo；fine-grained 需本仓库 Contents: Read and write）"
-            Write-Host "  2) 未配置 Splitter 时用的是内置 GITHUB_TOKEN：仓库 Settings → Actions → General → Workflow permissions 改为 Read and write permissions"
-            Write-Host "  3) 若提示标签受保护或 Release 被锁定：检查 Settings → Tags 与组织策略"
+            Write-Host "::error::创建/更新 Release 失败（令牌来源：$($script:TokenSource)），按下面顺序处理："
+            Write-Host "  1) 内置 GITHUB_TOKEN 权限不足：仓库 Settings → Actions → General → Workflow permissions 改为 Read and write permissions"
+            Write-Host "  2) 配置 Secret Splitter 作为回退：classic 需 repo；fine-grained 需本仓库 Contents: Read and write"
+            Write-Host "  3) 检查 Secret Splitter 是否过期，以及 Settings → Tags 或组织策略是否锁定了 Release/标签"
           }
 
-          # 探测是否已存在；无论 runner 是否把原生命令的失败升级为异常，都能安全落到两个分支
-          $exists = $false
-          try {
-            gh release view $env:TAG *> $null
-            $exists = $LASTEXITCODE -eq 0
-          } catch {
-            $exists = $false
+          function Switch-Fallback {
+            if ($script:TokenSource -eq 'Splitter') { return $false }
+            if ([string]::IsNullOrWhiteSpace($script:FallbackToken)) { return $false }
+            $script:TokenSource = 'Splitter'
+            $env:GH_TOKEN = $script:FallbackToken
+            Write-Host "GITHUB_TOKEN 无法发布，回退到 Secret Splitter 重试"
+            return $true
           }
 
-          if ($exists) {
-            Write-Host "Release $env:TAG 已存在，追加产物（同名覆盖）"
-            gh release upload $env:TAG @paths --clobber
-            if ($LASTEXITCODE -ne 0) { Show-Hint; exit 1 }
-          } else {
-            Write-Host "创建 Release $env:TAG"
+          function Ensure-Release {
+            Write-Host "使用令牌来源：$($script:TokenSource)"
+            $remoteOut = & gh release view $env:TAG --json assets --jq '.assets[].name' 2>&1
+            if ($LASTEXITCODE -eq 0) {
+              $remoteNames = @($remoteOut | Where-Object { $_.Trim() -ne '' } | ForEach-Object { $_.Trim() })
+              $missing = @()
+              foreach ($path in $paths) {
+                $name = Split-Path $path -Leaf
+                if ($remoteNames -notcontains $name) { $missing += $path }
+              }
+              if ($missing.Count -eq 0) {
+                Write-Host "Release $env:TAG 已包含全部 $($paths.Count) 个产物，无需重复上传"
+                return $true
+              }
+              $missingNames = @($missing | ForEach-Object { Split-Path $_ -Leaf })
+              Write-Host "向已有 Release $env:TAG 补传缺失产物：$($missingNames -join ', ')"
+              & gh release upload $env:TAG @missing
+              if ($LASTEXITCODE -ne 0) { return $false }
+              return $true
+            }
+            Write-Host "未找到已有 Release 或无法读取，尝试创建 Release $env:TAG"
             $createArgs = @('release', 'create', $env:TAG) + $paths +
-                          @('--title', $env:TAG, '--generate-notes')
+                          @('--title', $env:TAG, '--generate-notes', '--verify-tag')
             if ($env:DRAFT -eq 'true') { $createArgs += '--draft' }
-            gh @createArgs
-            if ($LASTEXITCODE -ne 0) { Show-Hint; exit 1 }
+            & gh @createArgs
+            if ($LASTEXITCODE -ne 0) { return $false }
+            return $true
           }
 
-      - name: 校验附件名与链接
-        # 中文名在编码转换中被改写过一次，这里显式断言，避免再次静默发布错名字
+          $ok = Ensure-Release
+          if (-not $ok -and (Switch-Fallback)) {
+            $ok = Ensure-Release
+          }
+          if (-not $ok) { Show-Hint; exit 1 }
+          Write-Host "Release 发布步骤完成，实际令牌来源：$($script:TokenSource)"
+
+      - name: 发布并校验线上资产
+        # 下载线上附件重算 SHA256，防止附件被改写或漏传；默认令牌失败时同样回退 Secret
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.Splitter || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FALLBACK_GH_TOKEN: ${{ secrets.Splitter }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $published = @(gh release view $env:TAG --json url,assets --jq '.url, (.assets[].name)')
-          if ($LASTEXITCODE -ne 0) { throw "无法读取 Release 信息" }
-          $published | ForEach-Object { Write-Host $_ }
+          $localFiles = @(Get-ChildItem -Path release-assets -File -Recurse | Sort-Object Name)
+          if ($localFiles.Count -ne 5) { throw "期望 5 个本地发布产物，实际 $($localFiles.Count) 个" }
+          $localMap = @{}
+          foreach ($f in $localFiles) {
+            $localMap[$f.Name] = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLower()
+          }
 
-          $expected = @(Get-ChildItem -Path release-assets -Filter *.exe -File -Recurse).Name
-          foreach ($name in $expected) {
-            if ($published -notcontains $name) {
-              throw "附件名被改写：期望 '$name'，实际为 $($published -join ' / ')"
+          function Test-PublishedAssets {
+            $viewOut = & gh release view $env:TAG --json url,assets 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "无法读取 Release $env:TAG：$($viewOut -join ' ')" }
+            $json = ($viewOut -join "`n") | ConvertFrom-Json
+            Write-Host "Release URL: $($json.url)"
+            $remoteNames = @($json.assets | ForEach-Object { $_.name })
+            foreach ($name in $localMap.Keys) {
+              if ($remoteNames -notcontains $name) { throw "线上缺少附件：$name（实际：$($remoteNames -join ', ')）" }
+            }
+            $downloadDir = Join-Path $env:RUNNER_TEMP ("uts-verify-" + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Force -Path $downloadDir | Out-Null
+            foreach ($name in ($localMap.Keys | Sort-Object)) {
+              & gh release download $env:TAG --pattern $name --dir $downloadDir 2>&1 | Out-Host
+              if ($LASTEXITCODE -ne 0) { throw "下载线上附件失败：$name" }
+              $downloaded = Join-Path $downloadDir $name
+              if (-not (Test-Path -LiteralPath $downloaded -PathType Leaf)) { throw "下载后找不到附件：$name" }
+              $hash = (Get-FileHash -LiteralPath $downloaded -Algorithm SHA256).Hash.ToLower()
+              if ($hash -ne $localMap[$name]) { throw "线上附件哈希与本地不一致：$name" }
+            }
+            Write-Host "线上附件校验通过：$($localMap.Count) 个产物的名称与哈希一致"
+          }
+
+          $tokenPairs = @(@{ Name = 'GITHUB_TOKEN'; Token = $env:GH_TOKEN })
+          if (-not [string]::IsNullOrWhiteSpace($env:FALLBACK_GH_TOKEN)) {
+            $tokenPairs += @{ Name = 'Splitter'; Token = $env:FALLBACK_GH_TOKEN }
+          }
+          $lastError = $null
+          foreach ($pair in $tokenPairs) {
+            $env:GH_TOKEN = $pair.Token
+            Write-Host "校验线上资产使用的令牌来源：$($pair.Name)"
+            try {
+              Test-PublishedAssets
+              $lastError = $null
+              break
+            } catch {
+              $lastError = $_
+              Write-Host "令牌来源 $($pair.Name) 校验失败：$($_.Exception.Message)"
             }
           }
-          Write-Host "附件名校验通过：$($expected -join ', ')"
+          if ($null -ne $lastError) { throw $lastError }

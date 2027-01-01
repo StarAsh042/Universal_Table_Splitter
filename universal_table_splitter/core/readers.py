@@ -15,11 +15,11 @@ import codecs
 import csv
 import logging
 import zipfile
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Callable
+from typing import Any, Protocol
 
 import pandas as pd
 
@@ -48,6 +48,12 @@ _SAMPLE_BYTES = 1 << 16
 _CANDIDATE_SEPARATORS = ",;\t|"
 _ZIP_MAGIC = b"PK\x03\x04"
 _OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+
+
+class CancelToken(Protocol):
+    """协作式取消令牌（例如 ``threading.Event``）。"""
+
+    def is_set(self) -> bool: ...
 
 
 # --------------------------------------------------------------------------- 编码
@@ -96,7 +102,7 @@ def count_delimited_rows(
     path: Path,
     encoding: str,
     separator: str,
-    cancel=None,
+    cancel: CancelToken | None = None,
 ) -> int:
     """统计数据行数（不含表头），与 pandas 的 ``skip_blank_lines=True`` 行为对齐。
 
@@ -131,7 +137,7 @@ class ReadOptions:
     encodings: tuple[str, ...] = DEFAULT_ENCODINGS
 
 
-def _fidelity_kwargs(fidelity: bool) -> dict[str, object]:
+def _fidelity_kwargs(fidelity: bool) -> dict[str, Any]:
     return {"dtype": str, "keep_default_na": False} if fidelity else {}
 
 
@@ -146,47 +152,56 @@ class SourceInfo:
     streaming: bool = False
 
 
-class DelimitedSource:
-    """CSV / TSV：小文件一次性载入，大文件流式分块。"""
+class TableSource(Protocol):
+    """已打开数据源的公共协议；``open_table`` 的调用方只依赖这三个成员。"""
 
-    def __init__(
-        self,
-        path: Path,
-        default_separator: str,
-        options: ReadOptions,
-        cancel=None,
-    ) -> None:
+    @property
+    def info(self) -> SourceInfo: ...
+
+    def iter_chunks(
+        self, size: int, cancel: CancelToken | None = None
+    ) -> Iterator[pd.DataFrame]: ...
+
+    def close(self) -> None: ...
+
+
+def _iter_frame_chunks(
+    frame: pd.DataFrame, size: int, cancel: CancelToken | None
+) -> Iterator[pd.DataFrame]:
+    """已整表载入时的公共切片逻辑：每块前检查取消。"""
+    for start, stop in chunk_bounds(len(frame), size):
+        if cancel is not None and cancel.is_set():
+            return
+        yield frame.iloc[start:stop]
+
+
+class _BaseSource:
+    """三种输入源的公共骨架：子类在 ``_load`` 中打开数据，按需实现 ``_iter_frames``。"""
+
+    path: Path
+    _options: ReadOptions
+    encoding: str | None
+    sheet: str | None
+    _frame: pd.DataFrame | None
+    streaming: bool
+    total_rows: int | None
+
+    def __init__(self, path: Path, options: ReadOptions, cancel: CancelToken | None = None) -> None:
         self.path = path
         self._options = options
-        self.encoding: str | None = detect_encoding(path, options.encodings)
-        sample = _read_sample_bytes(path).decode(self.encoding, errors="replace")
-        self._separator = sniff_delimiter(sample, default_separator)
-        self._kwargs = _fidelity_kwargs(options.fidelity)
-        self.sheet: str | None = None
-        self._frame: pd.DataFrame | None = None
-        size = path.stat().st_size
-        self.streaming = options.force_stream or size > STREAM_READ_THRESHOLD_BYTES
-        if self.streaming:
-            # 统计行数是流式模式下的必经步骤（用于确定型进度条），因此要能被打断
-            self.total_rows: int | None = count_delimited_rows(
-                path, self.encoding, self._separator, cancel=cancel
-            )
-        else:
-            self._frame = pd.read_csv(
-                path,
-                sep=self._separator,
-                encoding=self.encoding,
-                **self._kwargs,  # type: ignore[arg-type]
-            )
-            self.total_rows = len(self._frame)
-        logger.info(
-            "opened %s (encoding=%s, sep=%r, streaming=%s, rows=%s)",
-            path.name,
-            self.encoding,
-            self._separator,
-            self.streaming,
-            self.total_rows,
-        )
+        self.encoding = None
+        self.sheet = None
+        self._frame = None
+        self.streaming = False
+        self.total_rows = None
+        self._load(cancel)
+
+    def _load(self, cancel: CancelToken | None) -> None:
+        raise NotImplementedError
+
+    def _iter_frames(self, size: int, cancel: CancelToken | None) -> Iterator[pd.DataFrame]:
+        """流式源分块产出；整表载入的源（如 JSON）无需覆写。"""
+        return iter(())
 
     @property
     def info(self) -> SourceInfo:
@@ -197,45 +212,100 @@ class DelimitedSource:
             streaming=self.streaming,
         )
 
-    def iter_chunks(self, size: int, cancel=None) -> Iterator[pd.DataFrame]:
-        if self._frame is not None:
-            for start, stop in chunk_bounds(len(self._frame), size):
-                if cancel is not None and cancel.is_set():
-                    return
-                yield self._frame.iloc[start:stop]
+    def iter_chunks(self, size: int, cancel: CancelToken | None = None) -> Iterator[pd.DataFrame]:
+        frame = self._frame
+        if frame is not None:
+            yield from _iter_frame_chunks(frame, size, cancel)
             return
+        yield from self._iter_frames(size, cancel)
+
+    def close(self) -> None:
+        self._frame = None
+        self._close_resources()
+
+    def _close_resources(self) -> None:
+        pass
+
+
+class DelimitedSource(_BaseSource):
+    """CSV / TSV：小文件一次性载入，大文件流式分块。"""
+
+    _default_separator: str
+    _separator: str
+    _kwargs: dict[str, Any]
+
+    def __init__(
+        self,
+        path: Path,
+        default_separator: str,
+        options: ReadOptions,
+        cancel: CancelToken | None = None,
+    ) -> None:
+        self._default_separator = default_separator
+        super().__init__(path, options, cancel)
+
+    def _load(self, cancel: CancelToken | None) -> None:
+        encoding = detect_encoding(self.path, self._options.encodings)
+        self.encoding = encoding
+        sample = _read_sample_bytes(self.path).decode(encoding, errors="replace")
+        self._separator = sniff_delimiter(sample, self._default_separator)
+        self._kwargs = _fidelity_kwargs(self._options.fidelity)
+        size = self.path.stat().st_size
+        self.streaming = self._options.force_stream or size > STREAM_READ_THRESHOLD_BYTES
+        if self.streaming:
+            # 统计行数是流式模式下的必经步骤（用于确定型进度条），因此要能被打断
+            self.total_rows = count_delimited_rows(
+                self.path, encoding, self._separator, cancel=cancel
+            )
+        else:
+            frame = pd.read_csv(
+                self.path,
+                sep=self._separator,
+                encoding=encoding,
+                **self._kwargs,
+            )
+            self._frame = frame
+            self.total_rows = len(frame)
+        logger.info(
+            "opened %s (encoding=%s, sep=%r, streaming=%s, rows=%s)",
+            self.path.name,
+            encoding,
+            self._separator,
+            self.streaming,
+            self.total_rows,
+        )
+
+    def _iter_frames(self, size: int, cancel: CancelToken | None) -> Iterator[pd.DataFrame]:
         reader = pd.read_csv(
             self.path,
             sep=self._separator,
             encoding=self.encoding,
             chunksize=size,
-            **self._kwargs,  # type: ignore[arg-type]
+            **self._kwargs,
         )
         for chunk in reader:
             if cancel is not None and cancel.is_set():
                 return
             yield chunk
 
-    def close(self) -> None:
-        self._frame = None
 
-
-class ExcelSource:
+class ExcelSource(_BaseSource):
     """Excel：xlsx 走 openpyxl 只读流式（内存有界），xls 走 xlrd 全量载入。"""
 
-    def __init__(self, path: Path, options: ReadOptions, cancel=None) -> None:
-        self.path = path
-        self._options = options
-        self.encoding: str | None = None
-        self.sheet: str | None = None
-        self._frame: pd.DataFrame | None = None
+    _workbook: Any
+    _worksheet: Any
+
+    def __init__(self, path: Path, options: ReadOptions, cancel: CancelToken | None = None) -> None:
         self._workbook = None
         self._worksheet = None
-        container = _sniff_container(path)
+        super().__init__(path, options, cancel)
+
+    def _load(self, cancel: CancelToken | None) -> None:
+        container = _sniff_container(self.path)
         if container == "zip":
-            self._open_zip(path, options)
+            self._open_zip(self.path, self._options)
         elif container == "ole2":
-            self._open_legacy(path, options)
+            self._open_legacy(self.path, self._options)
         else:
             raise FileFormatError("err.invalid_file")
 
@@ -270,7 +340,7 @@ class ExcelSource:
             self._frame = pd.read_excel(
                 path,
                 sheet_name=sheet,
-                **_fidelity_kwargs(options.fidelity),  # type: ignore[arg-type]
+                **_fidelity_kwargs(options.fidelity),
             )
         except ValueError as exc:
             if options.sheet is not None:
@@ -281,22 +351,7 @@ class ExcelSource:
         self.streaming = False
 
     # -- 读取 -----------------------------------------------------------------
-    @property
-    def info(self) -> SourceInfo:
-        return SourceInfo(
-            encoding=self.encoding,
-            sheet=self.sheet,
-            total_rows=self.total_rows,
-            streaming=self.streaming,
-        )
-
-    def iter_chunks(self, size: int, cancel=None) -> Iterator[pd.DataFrame]:
-        if self._frame is not None:
-            for start, stop in chunk_bounds(len(self._frame), size):
-                if cancel is not None and cancel.is_set():
-                    return
-                yield self._frame.iloc[start:stop]
-            return
+    def _iter_frames(self, size: int, cancel: CancelToken | None) -> Iterator[pd.DataFrame]:
         worksheet = self._worksheet
         if worksheet is None:  # pragma: no cover - 构造失败时不会走到这里
             return
@@ -318,8 +373,7 @@ class ExcelSource:
         if buffer:
             yield pd.DataFrame(buffer, columns=columns)
 
-    def close(self) -> None:
-        self._frame = None
+    def _close_resources(self) -> None:
         self._worksheet = None
         if self._workbook is not None:
             try:
@@ -329,36 +383,27 @@ class ExcelSource:
             self._workbook = None
 
 
-class JsonSource:
+class JsonSource(_BaseSource):
     """JSON / JSON Lines：需要完整解析，因此带体积上限。"""
 
-    def __init__(self, path: Path, options: ReadOptions, cancel=None, lines: bool = False) -> None:
-        self.path = path
-        self._options = options
-        self.encoding: str | None = detect_encoding(path, options.encodings)
-        self.sheet: str | None = None
-        self.streaming = False
-        self._frame = _read_json(path, options, self.encoding, lines)
-        self.total_rows = len(self._frame)
+    _lines: bool
 
-    @property
-    def info(self) -> SourceInfo:
-        return SourceInfo(
-            encoding=self.encoding,
-            sheet=self.sheet,
-            total_rows=self.total_rows,
-            streaming=self.streaming,
-        )
+    def __init__(
+        self,
+        path: Path,
+        options: ReadOptions,
+        cancel: CancelToken | None = None,
+        lines: bool = False,
+    ) -> None:
+        self._lines = lines
+        super().__init__(path, options, cancel)
 
-    def iter_chunks(self, size: int, cancel=None) -> Iterator[pd.DataFrame]:
-        assert self._frame is not None
-        for start, stop in chunk_bounds(len(self._frame), size):
-            if cancel is not None and cancel.is_set():
-                return
-            yield self._frame.iloc[start:stop]
-
-    def close(self) -> None:
-        self._frame = None
+    def _load(self, cancel: CancelToken | None) -> None:
+        encoding = detect_encoding(self.path, self._options.encodings)
+        self.encoding = encoding
+        frame = _read_json(self.path, self._options, encoding, self._lines)
+        self._frame = frame
+        self.total_rows = len(frame)
 
 
 # --------------------------------------------------------------------------- 辅助
@@ -446,22 +491,34 @@ def _stringify(value: object) -> str:
     return str(value)
 
 
+#: pandas 从该主版本起把 dtype=str 的 date 列推断为 datetime，需改用 dtype=False
+_PANDAS_DTYPE_FALSE_MAJOR = 3
+
+
 def _read_json(path: Path, options: ReadOptions, encoding: str, lines: bool) -> pd.DataFrame:
     _ensure_full_load_size(path, "JSON")
-    kwargs: dict[str, object] = {"encoding": encoding}
+    kwargs: dict[str, Any] = {"encoding": encoding}
+    coerce_strings = False
     if options.fidelity:
-        kwargs["dtype"] = str
-        kwargs["convert_dates"] = False
+        if int(pd.__version__.split(".", 1)[0]) >= _PANDAS_DTYPE_FALSE_MAJOR:
+            # pandas 3 会把名为 date 的列推断成 datetime，且显式传 convert_dates
+            # 触发 Pandas4Warning。dtype=False 不传该参数，读后再统一转字符串。
+            kwargs["dtype"] = False
+            coerce_strings = True
+        else:
+            kwargs["dtype"] = str
+            kwargs["convert_dates"] = False
     try:
-        return pd.read_json(path, lines=lines, **kwargs)  # type: ignore[arg-type]
-    except ValueError as exc:
-        if not lines:
+        try:
+            frame = pd.read_json(path, lines=lines, **kwargs)
+        except ValueError:
+            if lines:
+                raise
             # JSON Lines（每行一个对象）是流式导出的常见形态，自动兜底
-            try:
-                return pd.read_json(path, lines=True, **kwargs)  # type: ignore[arg-type]
-            except ValueError:
-                pass
+            frame = pd.read_json(path, lines=True, **kwargs)
+    except ValueError as exc:
         raise AppError("err.json_parse") from exc
+    return frame.astype(str) if coerce_strings else frame
 
 
 # --------------------------------------------------------------------------- 注册表
@@ -472,26 +529,32 @@ class InputFormat:
     key: str
     extensions: tuple[str, ...]
     export_formats: tuple[str, ...]
-    opener: Callable[..., object]
+    opener: Callable[..., TableSource]
 
 
-def _open_csv(path: Path, options: ReadOptions, cancel=None) -> DelimitedSource:
+def _open_csv(
+    path: Path, options: ReadOptions, cancel: CancelToken | None = None
+) -> DelimitedSource:
     return DelimitedSource(path, ",", options, cancel)
 
 
-def _open_tsv(path: Path, options: ReadOptions, cancel=None) -> DelimitedSource:
+def _open_tsv(
+    path: Path, options: ReadOptions, cancel: CancelToken | None = None
+) -> DelimitedSource:
     return DelimitedSource(path, "\t", options, cancel)
 
 
-def _open_excel(path: Path, options: ReadOptions, cancel=None) -> ExcelSource:
+def _open_excel(path: Path, options: ReadOptions, cancel: CancelToken | None = None) -> ExcelSource:
     return ExcelSource(path, options, cancel)
 
 
-def _open_json(path: Path, options: ReadOptions, cancel=None) -> JsonSource:
+def _open_json(path: Path, options: ReadOptions, cancel: CancelToken | None = None) -> JsonSource:
     return JsonSource(path, options, cancel, lines=False)
 
 
-def _open_json_lines(path: Path, options: ReadOptions, cancel=None) -> JsonSource:
+def _open_json_lines(
+    path: Path, options: ReadOptions, cancel: CancelToken | None = None
+) -> JsonSource:
     return JsonSource(path, options, cancel, lines=True)
 
 
@@ -523,26 +586,48 @@ INPUT_FORMATS: Mapping[str, InputFormat] = MappingProxyType(
 )
 
 
+def _format_for(path: Path) -> InputFormat | None:
+    """按扩展名查输入格式；``InputFormat.extensions`` 是支持集的唯一事实源。"""
+    suffix = path.suffix.lower()
+    for spec in INPUT_FORMATS.values():
+        if suffix in spec.extensions:
+            return spec
+    return None
+
+
 def supported_extensions() -> tuple[str, ...]:
-    return tuple(INPUT_FORMATS)
+    return tuple(ext for spec in INPUT_FORMATS.values() for ext in spec.extensions)
 
 
 def is_supported(path: Path) -> bool:
-    return path.suffix.lower() in INPUT_FORMATS
+    return _format_for(path) is not None
 
 
 def export_formats_for(path: Path) -> tuple[str, ...]:
     """该输入文件可选的导出格式（首项即默认值）；未知扩展名时返回全部格式。"""
-    spec = INPUT_FORMATS.get(path.suffix.lower())
+    spec = _format_for(path)
     return spec.export_formats if spec else export_formats()
 
 
-def open_table(path: Path, options: ReadOptions, cancel=None) -> object:
+def open_table(path: Path, options: ReadOptions, cancel: CancelToken | None = None) -> TableSource:
     """按扩展名打开数据源；不支持的类型抛出 ``FileFormatError``。"""
-    spec = INPUT_FORMATS.get(path.suffix.lower())
+    spec = _format_for(path)
     if spec is None:
         raise FileFormatError("err.invalid_file")
-    return spec.opener(path, options, cancel)
+    try:
+        return spec.opener(path, options, cancel)
+    except AppError:
+        raise
+    except UnicodeError as exc:
+        raise AppError("err.encoding", path=str(path)) from exc
+    except pd.errors.EmptyDataError as exc:
+        raise AppError("err.empty_table") from exc
+    except pd.errors.ParserError as exc:
+        raise AppError("err.read_failed", message=str(exc)) from exc
+    except csv.Error as exc:
+        raise AppError("err.read_failed", message=str(exc)) from exc
+    except OSError as exc:
+        raise AppError("err.read_failed", message=exc.strerror or str(exc)) from exc
 
 
 def list_sheets(path: Path) -> tuple[str, ...]:
@@ -554,6 +639,11 @@ def list_sheets(path: Path) -> tuple[str, ...]:
         return ()
     if container == "zip":
         if not is_available("openpyxl"):
+            return ()
+        try:
+            _check_inflate_ratio(path)
+        except AppError:
+            logger.debug("probe sheets rejected suspicious archive", exc_info=True)
             return ()
         import openpyxl
 

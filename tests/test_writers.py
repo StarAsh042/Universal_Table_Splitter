@@ -68,7 +68,7 @@ def test_html_escapes_cell_content(tmp_path):
 def test_atomic_write_leaves_no_temp_file_on_failure(tmp_path):
     def boom(frame: pd.DataFrame, path: Path) -> None:
         Path(path).write_text("partial", encoding="utf-8")
-        raise RuntimeError("disk exploded")
+        raise RuntimeError("disk exploded")  # noqa: TRY003
 
     spec = ExportSpec("boom", ".csv", boom)
     with pytest.raises(RuntimeError):
@@ -93,9 +93,32 @@ def test_escape_formula_cells_skips_non_object_columns():
     assert result["s"].tolist() == ["'=x", "y"]
 
 
+def test_escape_formula_cells_handles_string_dtype():
+    """pandas 3 的字符串列不再是 object，转义不能静默跳过。"""
+    frame = pd.DataFrame({"note": pd.array(["=1+1", "safe", "@cmd"], dtype="string")})
+    result = escape_formula_cells(frame)
+    assert result["note"].tolist() == ["'=1+1", "safe", "'@cmd"]
+
+
 def test_escape_formula_cells_handles_empty_frame():
     frame = pd.DataFrame({"a": []})
     assert escape_formula_cells(frame).empty
+
+
+@pytest.mark.parametrize("key", ["csv", "tsv", "xlsx", "json", "html"])
+def test_formula_escape_writing_does_not_mutate_input(key, tmp_path):
+    """开启公式转义写出任一格式时，调用方 DataFrame 必须保持不变（pandas 3 默认 CoW）。"""
+    frame = pd.DataFrame(
+        {
+            "note": pd.array(["=1+1", "safe", None], dtype="string"),
+            "n": [1, 2, 3],
+        }
+    )
+    before = frame.copy(deep=True)
+    spec = get_spec(key)
+    write_chunk(frame, tmp_path / f"out{spec.ext}", spec, escape_formulas=True)
+    pd.testing.assert_frame_equal(frame, before)
+    assert frame["note"].tolist()[0] == "=1+1"
 
 
 def test_resolve_conflict_overwrite(tmp_path):
