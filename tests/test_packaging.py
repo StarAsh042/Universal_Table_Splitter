@@ -24,6 +24,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SPEC_PATH = PROJECT_ROOT / "packaging" / "table_splitter.spec"
 INIT_PATH = PROJECT_ROOT / "universal_table_splitter" / "__init__.py"
+CI_WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "ci.yml"
 
 #: 只保留"读版本 + 生成版本资源 + 打印"这条链路，PyInstaller 的构建函数用桩替代
 _RUNNER = """
@@ -359,6 +360,12 @@ def test_release_workflow_installs_only_hash_locked_dependencies():
     assert "--hash=sha256:" in lock
     for pin in ("pip==26.3.1", "build==1.6.1", "pyinstaller==6.22.3", "pandas==2.3.3"):
         assert pin in lock, f"锁文件缺少固定版本 {pin}"
+
+
+def test_ci_workflow_covers_pandas_2_and_3_matrix():
+    text = CI_WORKFLOW.read_text(encoding="utf-8")
+    assert 'pandas-version: ["2.3.3", "3.1.2"]' in text
+    assert 'python -m pip install -e ".[dev]" "pandas==${{ matrix.pandas-version }}"' in text
 
 
 def test_release_workflow_is_idempotent_and_never_clobbers_assets():

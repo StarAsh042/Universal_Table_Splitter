@@ -220,7 +220,7 @@ def test_ensure_does_not_install_by_default(monkeypatch, capsys):
     output = capsys.readouterr().out
     assert "auto-install is opt-in: skip" in output
     assert ensure_deps.AUTO_INSTALL_ENV in output
-    assert "pandas>=2.0.3,<3.0" in output
+    assert "pandas>=2.0.3,<4.0" in output
     assert "xlrd>=2.0.1,<3" in output
     assert "pip install" in output
     assert str(ensure_deps._venv_python()) in output
@@ -249,7 +249,7 @@ def test_ensure_fails_when_auto_install_is_disabled(monkeypatch, capsys):
     assert calls == []  # 被禁用就不许装
     output = capsys.readouterr().out
     assert "auto-install disabled" in output
-    assert "pandas>=2.0.3,<3.0" in output
+    assert "pandas>=2.0.3,<4.0" in output
 
 
 def test_ensure_no_install_env_beats_explicit_install(monkeypatch, capsys):
@@ -271,7 +271,7 @@ def test_ensure_installs_after_explicit_install(monkeypatch, capsys):
     )
 
     assert ensure_deps.ensure(install=True) == 0
-    assert calls == [["pandas>=2.0.3,<3.0", "xlrd>=2.0.1,<3"]]  # 一次装完，且带版本约束
+    assert calls == [["pandas>=2.0.3,<4.0", "xlrd>=2.0.1,<3"]]  # 一次装完，且带版本约束
     assert "依赖已补齐" in capsys.readouterr().out
 
 
@@ -281,7 +281,7 @@ def test_ensure_installs_when_auto_install_env_is_enabled(monkeypatch, capsys):
     calls = record_installs(monkeypatch, on_install=lambda packages: available.update({"pandas"}))
 
     assert ensure_deps.ensure() == 0
-    assert calls == [["pandas>=2.0.3,<3.0"]]
+    assert calls == [["pandas>=2.0.3,<4.0"]]
     assert "依赖已补齐" in capsys.readouterr().out
 
 

@@ -7,6 +7,10 @@
 
 ### 修复
 
+- 兼容 pandas 3.x：JSON 保真读取在 pandas 3 下改用 `dtype=False` 后转字符串，保留 `date`
+  列原始文本且不触发 `convert_dates` 的 `Pandas4Warning`；公式转义兼容 `StringDtype`，
+  写出前转义不修改调用方 DataFrame；新增真实 CSV/TSV/XLSX/XLS/JSON/JSONL 读取 ×
+  CSV/TSV/XLSX/JSON/HTML 导出的回归矩阵。
 - 修复公式转义判定（`is_string_dtype`），避免部分 dtype 或新版 pandas 下静默跳过转义；
   `--escape-formulas` 仍保持显式开启。
 - 失败或取消后只清理本次新建的部分输出文件，不删除用户已有文件。
@@ -20,6 +24,10 @@
 
 ### 变更
 
+- 新增 `docs/code-signing.md` 代码签名与 SmartScreen 成本评估（结论：暂缓采购，列出对比方案与可度量触发条件）；
+  README 增加当前未签名发布的 SHA256 校验说明（#8）。
+- 依赖约束放宽为 `pandas>=2.0.3,<4.0`，CI 矩阵覆盖 Python 3.12/3.13 ×
+  pandas 2.3.3/3.1.2；发布构建的哈希锁文件仍固定 `pandas==2.3.3`。
 - 读取层增加 `TableSource` 协议与取消令牌类型，`open_table` 返回该协议并补齐读源类型注解，
   移除过时的 `type: ignore`；行为不变，`mypy --strict` 全包报错由 57 降至 28。
 - 读源类抽取公共基类 `_BaseSource`，统一整表切片、取消检查与关闭钩子；三个读源只保留
@@ -46,7 +54,8 @@
 
 ### 已知限制
 
-- pandas 3.x 兼容迁移暂缓，继续约束 `pandas>=2.0.3,<3.0`（跟踪于 issue #6）。
+- pandas 3.x 读取 `.xls` 仍由 `xlrd` 引擎完成，pandas 会发出该引擎未来将被移除的
+  `Pandas4Warning`；功能当前正常，后续再评估迁移到 `calamine` 引擎。
 
 ## [1.0.0] - 2026-10-10
 

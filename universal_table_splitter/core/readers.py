@@ -491,22 +491,34 @@ def _stringify(value: object) -> str:
     return str(value)
 
 
+#: pandas 从该主版本起把 dtype=str 的 date 列推断为 datetime，需改用 dtype=False
+_PANDAS_DTYPE_FALSE_MAJOR = 3
+
+
 def _read_json(path: Path, options: ReadOptions, encoding: str, lines: bool) -> pd.DataFrame:
     _ensure_full_load_size(path, "JSON")
     kwargs: dict[str, Any] = {"encoding": encoding}
+    coerce_strings = False
     if options.fidelity:
-        kwargs["dtype"] = str
-        kwargs["convert_dates"] = False
+        if int(pd.__version__.split(".", 1)[0]) >= _PANDAS_DTYPE_FALSE_MAJOR:
+            # pandas 3 会把名为 date 的列推断成 datetime，且显式传 convert_dates
+            # 触发 Pandas4Warning。dtype=False 不传该参数，读后再统一转字符串。
+            kwargs["dtype"] = False
+            coerce_strings = True
+        else:
+            kwargs["dtype"] = str
+            kwargs["convert_dates"] = False
     try:
-        return pd.read_json(path, lines=lines, **kwargs)
-    except ValueError as exc:
-        if not lines:
+        try:
+            frame = pd.read_json(path, lines=lines, **kwargs)
+        except ValueError:
+            if lines:
+                raise
             # JSON Lines（每行一个对象）是流式导出的常见形态，自动兜底
-            try:
-                return pd.read_json(path, lines=True, **kwargs)
-            except ValueError:
-                pass
+            frame = pd.read_json(path, lines=True, **kwargs)
+    except ValueError as exc:
         raise AppError("err.json_parse") from exc
+    return frame.astype(str) if coerce_strings else frame
 
 
 # --------------------------------------------------------------------------- 注册表

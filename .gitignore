@@ -50,6 +50,7 @@ tests/data/*.csv
 tests/data/*.tsv
 tests/data/*.xlsx
 tests/data/*.xls
+!tests/data/sample_compat.xls
 tests/data/*.json
 *.big.csv
 src_*.csv
