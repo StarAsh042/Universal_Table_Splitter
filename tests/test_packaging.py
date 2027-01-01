@@ -21,6 +21,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from universal_table_splitter import __version__
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SPEC_PATH = PROJECT_ROOT / "packaging" / "table_splitter.spec"
 INIT_PATH = PROJECT_ROOT / "universal_table_splitter" / "__init__.py"
@@ -395,6 +397,21 @@ def test_release_workflow_smokes_the_exe_before_publishing():
     assert "LOCALAPPDATA" in text
     assert "--version" in text
     assert "Start-Process" in text
+
+
+def test_splitter_entrypoint_routes_version_flag_to_cli():
+    result = subprocess.run(  # noqa: S603 - 固定解释器运行仓库内脚本
+        [sys.executable, str(PROJECT_ROOT / "splitter.py"), "--version"],
+        cwd=PROJECT_ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == __version__
 
 
 def test_release_workflow_covers_asset_validation_and_smoke_steps():

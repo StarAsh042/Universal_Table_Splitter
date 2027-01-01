@@ -23,6 +23,8 @@
 - GUI 修复关闭窗口阻塞、预览取消、文件选择器本地化、输入/输出路径 `~` 展开与部分输出清理。
 - 清理死代码；settings 增加范围校验；日志路径脱敏；`csv.Error` 映射为 `AppError`；
   打包 spec 临时文件改为唯一名并显式关闭 UPX。
+ - 修复打包后的 exe 入口忽略命令行参数的问题：`UniversalTableSplitter.exe --version` 现在输出
+   版本并退出，不再进入 GUI 事件循环；发布前冒烟因此可以完成 CLI 检查后再启动 GUI。
 
 ### 变更
 
