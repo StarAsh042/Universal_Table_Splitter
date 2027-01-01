@@ -94,7 +94,7 @@ Windows 上最省事的方式是**双击 `run.bat`**（自动定位项目根目�
 
 ```bash
 run.bat                            # Windows：等价于下面的 GUI 启动
-python splitter.py                 # 兼容旧用法
+python splitter.py                 # 兼容旧用法（无参数 GUI，带参数 CLI）
 python -m universal_table_splitter # 等价
 table-splitter-gui                 # 安装后可用
 ```
