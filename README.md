@@ -78,8 +78,8 @@ pip install -e ".[dev]"
 > CI 与发布流程按锁文件 `requirements-release.txt`（含哈希）安装，保持严格模式——
 > 这样 `pyproject.toml` 漏写依赖时能当场暴露，而不是被自动补装掩盖过去。
 
-> 各依赖都带兼容上界。`pandas` 2.x 已无法写出 `.xls`，因此本项目只支持**读取** `.xls`，
-> 不提供 `.xls` 导出。
+> 各依赖都带兼容上界。`pandas` 2.x 与 3.x 均在支持范围内（CI 覆盖 2.3.3 / 3.1.2）。
+> `pandas` 已无法写出 `.xls`，因此本项目只支持**读取** `.xls`，不提供 `.xls` 导出。
 
 ---
 
@@ -164,7 +164,7 @@ table-splitter huge.csv --clean-partial
 
 | | 开启（默认） | 关闭 |
 | --- | --- | --- |
-| 读取方式 | `dtype=str` + `keep_default_na=False` | 交给 pandas 推断 |
+| 读取方式 | 字符串保真读取（`dtype=str`；JSON 在 pandas 3 下先关闭推断再转字符串）+ `keep_default_na=False` | 交给 pandas 推断 |
 | `00123` | `00123` | `123` |
 | `9007199254740993` | 原样 | 可能丢精度/变科学计数法 |
 | 整数列含空值 | 原样 | 整列变 `float`，导出成 `1.0` |
@@ -360,7 +360,7 @@ packaging\build.bat -h                     :: 查看全部选项
 ## 发布新版本（自动化）
 
 GitHub Actions 会在 PR 与推送到 `dev` / `main` 时运行 `ruff check` 与快速测试
-（Python 3.12 / 3.13）；发布工作流只负责**打包与发布**。打一个标签即可完成全流程：
+（Python 3.12 / 3.13 × pandas 2.3.3 / 3.1.2）；发布工作流只负责**打包与发布**。打一个标签即可完成全流程：
 
 ```bash
 # 1) 先改版本号（唯一来源）
@@ -380,6 +380,12 @@ SHA256 校验和。所有作业都跑在 `windows-latest` 上，**不在 Ubuntu 
 `--version` 与 offscreen GUI 启动冒烟，发布后下载线上附件重算 SHA256 校验。
 也可以在 `Actions → Release → Run workflow` 手动触发（在分支上触发只产出构建物、不建 Release）；
 已存在的 Release 重跑时只补传缺失附件，不覆盖已有附件。完整清单见 [docs/RELEASE.md](docs/RELEASE.md)。
+
+### 下载与校验（当前未签名）
+
+发布 exe 目前**没有商业代码签名**，Windows SmartScreen 可能提示“Windows 已保护你的电脑”。
+请只从 GitHub Releases 下载，先用 `exe.sha256` 或 `SHA256SUMS.txt` 核对 SHA256；确认来源与哈希一致后，
+才选择“更多信息”→“仍要运行”。签名成本、暂缓理由与重新评估条件见 [docs/code-signing.md](docs/code-signing.md)。
 
 ---
 

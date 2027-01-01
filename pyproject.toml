@@ -26,7 +26,7 @@ classifiers = [
     "Topic :: Utilities",
 ]
 dependencies = [
-    "pandas>=2.0.3,<3.0",
+    "pandas>=2.0.3,<4.0",
     # 界面层：PySide6（Qt 官方 Python 绑定）。选它是因为一份全局 QSS 就能统一
     # 控件内边距、圆角与深色配色，Qt 也自带原生拖放与高 DPI 缩放。
     "PySide6>=6.6,<7",

@@ -105,6 +105,22 @@ def test_escape_formula_cells_handles_empty_frame():
     assert escape_formula_cells(frame).empty
 
 
+@pytest.mark.parametrize("key", ["csv", "tsv", "xlsx", "json", "html"])
+def test_formula_escape_writing_does_not_mutate_input(key, tmp_path):
+    """开启公式转义写出任一格式时，调用方 DataFrame 必须保持不变（pandas 3 默认 CoW）。"""
+    frame = pd.DataFrame(
+        {
+            "note": pd.array(["=1+1", "safe", None], dtype="string"),
+            "n": [1, 2, 3],
+        }
+    )
+    before = frame.copy(deep=True)
+    spec = get_spec(key)
+    write_chunk(frame, tmp_path / f"out{spec.ext}", spec, escape_formulas=True)
+    pd.testing.assert_frame_equal(frame, before)
+    assert frame["note"].tolist()[0] == "=1+1"
+
+
 def test_resolve_conflict_overwrite(tmp_path):
     target = tmp_path / "a.csv"
     target.write_text("old", encoding="utf-8")

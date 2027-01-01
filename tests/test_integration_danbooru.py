@@ -44,7 +44,8 @@ def test_fidelity_read_preserves_every_cell(source_frame):
     """保真模式读到的内容必须与原始字节完全一致（逐单元格比对）。"""
     frame = pd.read_csv(BIG_FILE, dtype=str, keep_default_na=False)
     assert frame.equals(source_frame)
-    assert frame["count"].dtype == object  # 没有被转成 int64
+    # 没有被转成 int64；pandas 3 的字符串列是 StringDtype，不再是 object
+    assert pd.api.types.is_string_dtype(frame["count"].dtype)
 
 
 def test_streaming_read_is_memory_bounded():
