@@ -34,7 +34,7 @@
 - 🌙 **现代深色界面**（PySide6 / Qt，统一配色、圆角与内边距；高 DPI 自动缩放，无需配置）
 - 🔍 **文件预览**：选完文件立刻看到编码、总行数、列名与前 20 行，不用靠文件名猜选对没有
 - 🖱️ 原生拖放（Qt 自带能力，不需要额外依赖）
-- 🏷️ 标题栏显示版本号（如 `通用表格分割器 v1.0.0`），打包后的 exe 属性里也带同一版本号
+- 🏷️ 标题栏显示版本号（如 `通用表格分割器 v1.1.0`），打包后的 exe 属性里也带同一版本号
 - 💾 记住上次的行数/编号/格式/目录
 - 🔗 完成后给出摘要，并可一键打开输出目录
 
@@ -364,10 +364,10 @@ GitHub Actions 会在 PR 与推送到 `dev` / `main` 时运行 `ruff check` 与�
 
 ```bash
 # 1) 先改版本号（唯一来源）
-#    universal_table_splitter/__init__.py -> __version__ = "1.0.0"
+#    universal_table_splitter/__init__.py -> __version__ = "1.1.0"
 # 2) 推标签，剩下的交给 Actions
-git tag -a v1.0.0 -m "1.0.0"
-git push origin v1.0.0
+git tag -a v1.1.0 -m "1.1.0"
+git push origin v1.1.0
 ```
 
 Actions 会自动：打包 Windows 单文件 exe → 构建 wheel/sdist → 创建 Release 并附上全部产物与

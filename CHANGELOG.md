@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [1.1.0] - 2027-01-01
+
 ### 修复
 
 - 兼容 pandas 3.x：JSON 保真读取在 pandas 3 下改用 `dtype=False` 后转字符串，保留 `date`

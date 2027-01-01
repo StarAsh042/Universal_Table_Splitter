@@ -107,10 +107,10 @@
 
 ```bash
 # 1) 先把版本号改好（唯一来源）
-#    universal_table_splitter/__init__.py  ->  __version__ = "1.0.0"
+#    universal_table_splitter/__init__.py  ->  __version__ = "1.1.0"
 # 2) 打标签并推送
-git tag -a v1.0.0 -m "1.0.0"
-git push origin v1.0.0
+git tag -a v1.1.0 -m "1.1.0"
+git push origin v1.1.0
 ```
 
 **B. 手动运行**
@@ -126,7 +126,7 @@ git push origin v1.0.0
 `windows-exe` 作业在标签触发时会**校验**标签与包内 `__version__` 是否相同；
 不一致会直接失败并提示改哪里，不会出现"Release 上的版本号和 exe 属性里的对不上"。
 
-标签形如 `v1.0.0-rc1` 时只比较 `1.0.0` 部分；不是 `x.y.z` 形式的标签会跳过校验。
+标签形如 `v1.1.0-rc1` 时只比较 `1.1.0` 部分；不是 `x.y.z` 形式的标签会跳过校验。
 
 ### 3.3 发布结果
 
@@ -140,8 +140,8 @@ git push origin v1.0.0
 
 ### 3.4 撤回
 
-- 删除 Release：网页上删除，或 `gh release delete v1.0.0`
-- 删除标签：`git push --delete origin v1.0.0`（本地 `git tag -d v1.0.0`）
+- 删除 Release：网页上删除，或 `gh release delete v1.1.0`
+- 删除标签：`git push --delete origin v1.1.0`（本地 `git tag -d v1.1.0`）
 
 ---
 

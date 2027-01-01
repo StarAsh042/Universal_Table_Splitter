@@ -8,7 +8,7 @@
 #  所有作业都跑在 windows-latest 上，产物只有 exe 与纯 Python 分发包。
 #
 #  触发方式
-#    1) 推送版本标签：git tag v1.0.0 && git push origin v1.0.0
+#    1) 推送版本标签：git tag v1.1.0 && git push origin v1.1.0
 #    2) 手动：Actions → Release → Run workflow
 #       （在标签上手动触发 → 发布该标签；在分支上手动触发 → 只产出构建物，不建 Release）
 #
